@@ -1,0 +1,28 @@
+{
+  "_comment": "Demo salvos for the mock only. A project can declare its own `salvos:` list, which wins over this file.",
+  "hercules-rebuild": [
+    {"id": "multis-up", "name": "Multis up",
+     "routes": [
+       {"source": "atem1.mv1", "destination": "cart.vh.out1"},
+       {"source": "atem1.mv2", "destination": "cart.vh.out2"}
+     ]},
+    {"id": "witcams-addl", "name": "Witcams on Add'l",
+     "routes": [
+       {"source": "wit1", "destination": "cart.vh.out8"},
+       {"source": "wit2", "destination": "cart.vh.out9"}
+     ]}
+  ],
+  "example-3cam": [
+    {"id": "abc-tvlogic", "name": "A B C on TV Logics",
+     "routes": [
+       {"source": "camA", "destination": "cart.vh.out3"},
+       {"source": "camB", "destination": "cart.vh.out4"},
+       {"source": "camC", "destination": "cart.vh.out5"}
+     ]},
+    {"id": "a-lut-top", "name": "A LUT top row",
+     "routes": [
+       {"source": "camA", "looks": ["lut:cart"], "destination": "cart.vh.out1"},
+       {"source": "camA", "looks": ["lut:dit"], "destination": "cart.vh.out2"}
+     ]}
+  ]
+}

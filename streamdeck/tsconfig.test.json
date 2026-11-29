@@ -1,0 +1,12 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"module": "CommonJS",
+		"moduleResolution": "Node10",
+		"rootDir": ".",
+		"outDir": ".test-build",
+		"sourceMap": false,
+		"types": ["node"]
+	},
+	"include": ["src/protocol.ts", "src/model.ts", "src/faces.ts", "src/render.ts", "src/bridge.ts", "src/surface.ts", "test/**/*.ts"]
+}
