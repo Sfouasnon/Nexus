@@ -22,6 +22,8 @@ change between Hercules and a 3-camera show.
 ## Rules the files follow
 
 - Ports are 1-based everywhere (`vh.in7`, `atem1.aux3`, `atem1.mv2`). Drivers convert.
+  A switcher's own sources (program, clean feed) are `atem1.int1`... in the order the
+  library lists them; a project offers them with `internal_sources: {atem1: [program]}`.
 - Every project wire carries `evidence: diagram | companion | planned | verified`.
   Only a commissioning check may write `verified`.
 - A project wire that lands on a port the workstation already names must say

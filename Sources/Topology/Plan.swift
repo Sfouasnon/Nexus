@@ -114,20 +114,17 @@ extension DeviceCommand {
     /// Operator-readable form, matching topo.py's command strings.
     func describe(in topo: Topology) -> String {
         func label(_ id: String) -> String { topo.devices[id]?.label ?? id }
+        /// "Program" for an internal source the model names, else "input N".
+        func source(_ device: String, _ id: Int64) -> String {
+            topo.devices[device]?.spec.internalSources.first { $0.id == id }?.label ?? "input \(id)"
+        }
         switch self {
         case let .videohubRoute(d, o, i):
             return "\(label(d)): out \(o) <- in \(i)"
         case let .atemAux(d, a, src):
-            return "\(label(d)): Aux \(a) <- \(ATEMSource.describe(src))"
+            return "\(label(d)): Aux \(a) <- \(source(d, src))"
         case let .atemMultiviewWindow(d, mv, w, src):
-            return "\(label(d)): MV \(mv) window \(w) <- \(ATEMSource.describe(src))"
+            return "\(label(d)): MV \(mv) window \(w) <- \(source(d, src))"
         }
-    }
-}
-
-/// ATEM Switcher SDK source IDs the model uses.
-enum ATEMSource {
-    static func describe(_ id: Int64) -> String {
-        "input \(id)"
     }
 }

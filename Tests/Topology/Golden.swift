@@ -25,6 +25,7 @@ struct GoldenScenarios {
             ("loadtest-hercules-rebuild.txt", { o in try loadTest("hercules-rebuild", o) }),
             ("demo.txt", { o in try demo(o) }),
             ("refusals.txt", { o in try refusals(o) }),
+            ("internal.txt", { o in try internalSources(o) }),
         ]
     }
 
@@ -111,6 +112,27 @@ struct GoldenScenarios {
         show(hz, &st, "kx01", "cart.vh.out1", looks: ["lut:dit"])
         show(hz, &st, "kx01", "nowhere")
         show(hz, &st, "kx99", "cart.vh.out1")
+    }
+
+    /// ATEM internal sources: program and clean feeds, selected on an aux like any input.
+    func internalSources(_ out: TextOut) throws {
+        let rb = try loader.project("hercules-rebuild")
+        var st = PlantSnapshot()
+        let feeds = rb.sources.entries.filter { $0.value.group == "feeds" }
+            .map { "\($0.key) = \($0.value.port) (\($0.value.name))" }
+        out.line("hercules-rebuild feeds: " + feeds.joined(separator: ", "))
+        for (src, dst) in [("atem1.program", "cart.vh.out1"), ("atem1.clean1", "hd1.in1"),
+                           ("atem2.program", "cart.vh.out2"), ("atem1.program", "cart.vh.out3")] {
+            let p = rb.resolve(source: src, destination: dst, state: st)
+            out.line("\n> \(rb.sources[src]?.name ?? src)  ->  \(rb.destinations[dst]?.label ?? dst)")
+            guard p.ok else {
+                out.line("  REFUSED: \(p.refusal?.message ?? "")")
+                continue
+            }
+            for c in p.commands { out.line("  \(c.describe(in: rb))") }
+            if !p.shared.isEmpty { out.line("  shares already-live: \(p.shared.joined(separator: ", "))") }
+            st.commit(p, in: rb)
+        }
     }
 
     func demo(_ out: TextOut) throws {

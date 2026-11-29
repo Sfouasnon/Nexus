@@ -93,12 +93,18 @@ composites:
   atem1.mv3: {name: ATEM1 Multi 3, group: multiviews}
   atem1.mv4: {name: ATEM1 Multi 4, group: multiviews}
 
+# The ATEMs' own program and clean feeds, selectable on any aux. These replace
+# hercules.yaml's unknown "Clean Feed Live" cables into Videohub in 5-6.
+internal_sources:
+  atem1: [program, clean1]
+  atem2: [program]
+
 # Operator views replace the 55 Companion pages. One template per destination;
 # the camera list is paged from the `cameras` block, so 42 needs no new pages.
 views:
   smartcart_main: {destination: cart.vh.out2, label: Smart Cart,
-                   groups: [array, multiviews, witcams], replaces_pages: "SM Cart 102-103"}
+                   groups: [array, multiviews, witcams, feeds], replaces_pages: "SM Cart 102-103"}
   addl_1:         {destination: cart.vh.out8, label: "Add'l 1",
-                   groups: [array, multiviews, witcams], replaces_pages: "Add' 1 82-92"}
+                   groups: [array, multiviews, witcams, feeds], replaces_pages: "Add' 1 82-92"}
   addl_2:         {destination: cart.vh.out9, label: "Add'l 2",
-                   groups: [array, multiviews, witcams], replaces_pages: "Add' 2 71-81"}
+                   groups: [array, multiviews, witcams, feeds], replaces_pages: "Add' 2 71-81"}

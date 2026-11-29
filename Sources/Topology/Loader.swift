@@ -161,6 +161,22 @@ struct TopologyLoader {
                                             group: c["group"]?.string ?? "composites")
         }
 
+        // A switcher's own sources (program, clean feed ...) that its auxes can select.
+        // Source id atem1.program, port atem1.int1 (the model's first internal source).
+        for (devID, keys) in proj["internal_sources"]?.object ?? OrderedMap() {
+            let dev = topo.devices[devID]
+            let table = dev?.spec.internalSources ?? []
+            for keyValue in keys.array ?? [] {
+                let key = keyValue.pythonString
+                guard let dev, let i = table.firstIndex(where: { $0.key == key }) else {
+                    topo.error("internal_sources: \(devID) has no internal source \(key)")
+                    continue
+                }
+                topo.sources["\(devID).\(key)"] = TopoSource(id: "\(devID).\(key)", port: "\(devID).int\(i + 1)",
+                                                           name: "\(dev.label) \(table[i].label)", group: "feeds")
+            }
+        }
+
         for w in proj["wires"]?.array ?? [] {
             topo.wires.append(TopoWire(src: w["from"]?.string ?? "", dst: w["to"]?.string ?? "",
                                        evidence: w["evidence"]?.string ?? "declared",

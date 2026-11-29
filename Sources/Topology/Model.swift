@@ -46,6 +46,13 @@ struct EquipmentSpec: Equatable {
         return f.int
     }
     var hasSelectors: Bool { raw["selectors"]?.truthy ?? false }
+    /// The switcher's own sources an aux can select (program, clean feed), in library
+    /// order. Port `<dev>.int<N>` is the Nth. `id` is the Switcher SDK source ID.
+    var internalSources: [(key: String, id: Int64, label: String)] {
+        (raw["internal_sources"]?.object ?? OrderedMap()).entries.map { e in
+            (e.key, Int64(e.value["id"]?.int ?? 0), e.value["label"]?.pythonString ?? e.key)
+        }
+    }
 }
 
 struct TopoDevice: Equatable {
@@ -154,9 +161,11 @@ enum TopoPortKind: String, Equatable {
     case output = "out"
     case aux = "aux"
     case multiview = "mv"
+    /// A switcher's own source (program, clean feed): selectable by its auxes, never cabled.
+    case internalSource = "int"
 
     /// Output-type ports drive a cable; inputs receive one.
-    var isOutput: Bool { self != .input }
+    var isOutput: Bool { self == .output || self == .aux || self == .multiview }
 }
 
 struct TopoPort: Equatable {
@@ -171,7 +180,8 @@ extension Topology {
         guard let dot = port.lastIndex(of: "."), dot > port.startIndex else { return nil }
         let dev = String(port[..<dot])
         let suffix = port[port.index(after: dot)...]
-        for kind in [TopoPortKind.input, .output, .aux, .multiview] where suffix.hasPrefix(kind.rawValue) {
+        // "int" before "in": topo.py's regex backtracks from "in" to "int" on "int3".
+        for kind in [TopoPortKind.internalSource, .input, .output, .aux, .multiview] where suffix.hasPrefix(kind.rawValue) {
             let digits = suffix.dropFirst(kind.rawValue.count)
             guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(digits)
             else { return nil }
@@ -199,6 +209,8 @@ extension Topology {
             limit = s.selectorCount
         case .multiview:
             limit = s.compositeCount
+        case .internalSource:
+            limit = s.internalSources.count
         }
         guard num >= 1, num <= limit else { return nil }
         return TopoPort(device: dev, kind: kind, number: num)

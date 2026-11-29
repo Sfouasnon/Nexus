@@ -1,0 +1,17 @@
+hercules-rebuild feeds: atem1.program = atem1.int1 (ATEM 1 Program), atem1.clean1 = atem1.int3 (ATEM 1 Clean Feed 1), atem2.program = atem2.int1 (ATEM 2 Program)
+
+> ATEM 1 Program  ->  Top Left
+  ATEM 1: Aux 1 <- Program
+  Smart Videohub 40x40: out 1 <- in 30
+
+> ATEM 1 Clean Feed 1  ->  HyperDeck 1 record
+  ATEM 1: Aux 24 <- Clean Feed 1
+
+> ATEM 2 Program  ->  Top Right
+  ATEM 2: Aux 1 <- Program
+  Smart Videohub 40x40: out 2 <- in 38
+
+> ATEM 1 Program  ->  TV Logic 1
+  ATEM 1: Aux 1 <- Program
+  Smart Videohub 40x40: out 3 <- in 30
+  shares already-live: atem1.aux1

@@ -24,7 +24,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent
-PORT_RE = re.compile(r"^(?P<dev>.+)\.(?P<kind>in|out|aux|mv)(?P<num>\d+)$")
+PORT_RE = re.compile(r"^(?P<dev>.+)\.(?P<kind>in|out|aux|mv|int)(?P<num>\d+)$")
 
 
 # --------------------------------------------------------------------------- load
@@ -157,6 +157,20 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
     for port, c in (proj.get("composites") or {}).items():
         topo.sources[port] = {"port": port, "name": c["name"], "group": c.get("group", "composites")}
 
+    # A switcher's own sources (program, clean feed ...) that its auxes can select.
+    # Source id atem1.program, port atem1.int1 (the model's first internal source).
+    for dev_id, keys in (proj.get("internal_sources") or {}).items():
+        dev = topo.devices.get(dev_id)
+        table = list(((dev.spec if dev else {}).get("internal_sources") or {}).items())
+        for key in keys:
+            n = next((i for i, (k, _) in enumerate(table, 1) if k == key), None)
+            if n is None:
+                topo.error(f"internal_sources: {dev_id} has no internal source {key}")
+                continue
+            topo.sources[f"{dev_id}.{key}"] = {"port": f"{dev_id}.int{n}",
+                                               "name": f"{dev.label} {table[n - 1][1]['label']}",
+                                               "group": "feeds"}
+
     for w in proj.get("wires") or []:
         topo.wires.append(Wire(w["from"], w["to"], w.get("evidence", "declared"), w.get("replaces")))
 
@@ -197,6 +211,7 @@ def port_info(topo: Topology, port: str):
         "out": s.get("outputs", 1 if beh in ("transform", "passthru", "source") else 0),
         "aux": (s.get("selectors") or {}).get("count", 0),
         "mv": (s.get("composites") or {}).get("count", 0),
+        "int": len(s.get("internal_sources") or {}),
     }
     if beh == "passthru" and s.get("fanout"):
         limits["out"] = s["fanout"]
@@ -284,6 +299,12 @@ def neighbours(topo: Topology, port: str):
                 yield w.dst, None, None, None
         return
     beh = dev.spec.get("behaviour")
+    if kind == "int":                                     # internal source -> any aux
+        src = list(dev.spec["internal_sources"].values())[num - 1]
+        for a in range(1, (dev.spec.get("selectors") or {}).get("count", 0) + 1):
+            aux = f"{dev.id}.aux{a}"
+            yield aux, aux, None, f"{dev.label}: Aux {a} <- {src['label']}"
+        return
     if beh == "matrix":
         for o in range(1, dev.spec["outputs"] + 1):
             out = f"{dev.id}.out{o}"
@@ -638,6 +659,26 @@ def run_refusals():
     show(hz, st, "kx99", "cart.vh.out1")
 
 
+def run_internal():
+    """ATEM internal sources: program and clean feeds, selected on an aux like any input."""
+    rb = load_project(ROOT / "projects" / "hercules-rebuild.yaml")
+    st = State()
+    feeds = [f"{s} = {m['port']} ({m['name']})" for s, m in rb.sources.items() if m["group"] == "feeds"]
+    print("hercules-rebuild feeds: " + ", ".join(feeds))
+    for src, dst in (("atem1.program", "cart.vh.out1"), ("atem1.clean1", "hd1.in1"),
+                     ("atem2.program", "cart.vh.out2"), ("atem1.program", "cart.vh.out3")):
+        p = resolve(rb, st, src, dst)
+        print(f"\n> {rb.sources[src]['name']}  ->  {rb.destinations[dst]['label']}")
+        if not p.ok:
+            print(f"  REFUSED: {p.reason}")
+            continue
+        for c in p.commands:
+            print(f"  {c}")
+        if p.shared:
+            print(f"  shares already-live: {', '.join(p.shared)}")
+        commit(rb, st, src, dst, p)
+
+
 def export_json(out_dir: Path):
     """Mirror every YAML file as JSON, same structure, for the Swift loader (no YAML lib in Nexus).
 
@@ -670,6 +711,7 @@ def write_golden(out_dir: Path):
         "loadtest-hercules-rebuild.txt": lambda: run_load_test(ROOT / "projects/hercules-rebuild.yaml"),
         "demo.txt": run_demo,
         "refusals.txt": run_refusals,
+        "internal.txt": run_internal,
     }
     for name, fn in jobs.items():
         buf = io.StringIO()

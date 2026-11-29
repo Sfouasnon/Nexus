@@ -74,6 +74,14 @@ extension Topology {
             return (wiresFrom[port] ?? []).map { TopoHop(next: $0.dst) }
         }
         let num = info.number
+        if info.kind == .internalSource {                         // internal source -> any aux
+            let id = dev.spec.internalSources[num - 1].id
+            return (0..<dev.spec.selectorCount).map { i in
+                let aux = "\(dev.id).aux\(i + 1)"
+                return TopoHop(next: aux, resource: aux,
+                               command: .atemAux(device: dev.id, aux: i + 1, sourceID: id))
+            }
+        }
         if dev.spec.behaviour == "matrix" {
             return (0..<(dev.spec.outputs ?? 0)).map { i in
                 let out = "\(dev.id).out\(i + 1)"

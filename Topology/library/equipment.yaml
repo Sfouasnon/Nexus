@@ -35,6 +35,13 @@ models:
     inputs: 40
     selectors: {prefix: aux, count: 24}
     composites: {prefix: mv, count: 4, windows: 16}
+    # The switcher's own sources an aux can select, as port <dev>.intN (N = order here).
+    # `id` is the Switcher SDK source ID (M/E 1); verify on hardware.
+    internal_sources:
+      program:  {id: 10010, label: Program}
+      preview:  {id: 10011, label: Preview}
+      clean1:   {id: 7001,  label: Clean Feed 1}
+      clean2:   {id: 7002,  label: Clean Feed 2}
     notes: Processor, not a patch cable -- aux carries switcher audio, input is re-synced.
 
   bmd.hyperdeck.extreme.8k:

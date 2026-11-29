@@ -250,6 +250,15 @@
       "group": "multiviews"
     }
   },
+  "internal_sources": {
+    "atem1": [
+      "program",
+      "clean1"
+    ],
+    "atem2": [
+      "program"
+    ]
+  },
   "views": {
     "smartcart_main": {
       "destination": "cart.vh.out2",
@@ -257,7 +266,8 @@
       "groups": [
         "array",
         "multiviews",
-        "witcams"
+        "witcams",
+        "feeds"
       ],
       "replaces_pages": "SM Cart 102-103"
     },
@@ -267,7 +277,8 @@
       "groups": [
         "array",
         "multiviews",
-        "witcams"
+        "witcams",
+        "feeds"
       ],
       "replaces_pages": "Add' 1 82-92"
     },
@@ -277,7 +288,8 @@
       "groups": [
         "array",
         "multiviews",
-        "witcams"
+        "witcams",
+        "feeds"
       ],
       "replaces_pages": "Add' 2 71-81"
     }
