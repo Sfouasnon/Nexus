@@ -51,15 +51,16 @@ SCENARIO 4 -- the tie-line pool runs out (ATEM 1 has 4 returns into the cart)
   (Aux 1-4 now all carry a different picture)
 
 > AA Cam  ->  Bottom Left Eizo
-  REFUSED: no free path (every route is blocked, occupied, or needs an empty insert)
+  REFUSED: no free path: all 4 ATEM 1 auxes feeding Smart Videohub 40x40 are busy -- a second press steals
 
   Same request with confirm-before-steal (second press):
 
 > AA Cam  ->  Bottom Left Eizo
-  ATEM 1: Aux 2 <- input 1
-  Smart Videohub 40x40: out 6 <- in 2
-  STEALS atem1.aux2 from: Addl 1
-  now flagged broken (amber keys): Addl 1
+  ATEM 1: Aux 3 <- input 1
+  Smart Videohub 40x40: out 6 <- in 3
+  STEALS atem1.aux3 from: Top Right
+  (Aux 2, 3 and 4 each feed one picture; the least recently used one goes)
+  now flagged broken (amber keys): Top Right
 
 ==============================================================================
 EXAMPLE 3-CAM SHOW on the DTSv2 cart -- same engine, different project file
@@ -78,7 +79,7 @@ EXAMPLE 3-CAM SHOW on the DTSv2 cart -- same engine, different project file
   Smart Videohub 40x40: out 4 <- in 10
 
 > B Cam + lut:dit  ->  TV Logic 3
-  REFUSED: no free path (every route is blocked, occupied, or needs an empty insert)
+  REFUSED: no free path: B Ext LUT insert is empty
 
 > A Cam + lut:cart+downconvert_1080  ->  Top Left
   Smart Videohub 40x40: out 22 <- in 1

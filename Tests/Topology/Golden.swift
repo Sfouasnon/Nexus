@@ -24,6 +24,7 @@ struct GoldenScenarios {
             ("loadtest-hercules.txt", { o in try loadTest("hercules", o) }),
             ("loadtest-hercules-rebuild.txt", { o in try loadTest("hercules-rebuild", o) }),
             ("demo.txt", { o in try demo(o) }),
+            ("refusals.txt", { o in try refusals(o) }),
         ]
     }
 
@@ -68,6 +69,50 @@ struct GoldenScenarios {
         return p
     }
 
+    /// One request per kind of refusal, so both engines name blockers the same way.
+    func refusals(_ out: TextOut) throws {
+        func show(_ topo: Topology, _ st: inout PlantSnapshot, _ src: String, _ dst: String,
+                  looks: [String] = [], steal: Bool = false) {
+            let p = topo.resolve(source: src, looks: looks, destination: dst, state: st, allowSteal: steal)
+            let tag = looks.isEmpty ? "" : " + \(looks.joined(separator: "+"))"
+            let sname = topo.sources[src]?.name ?? src
+            let dname = topo.destinations[dst]?.label ?? dst
+            out.line("> \(sname)\(tag)  ->  \(dname)" + (steal ? "  (second press)" : ""))
+            guard p.ok else {
+                out.line("  REFUSED: \(p.refusal?.message ?? "")")
+                return
+            }
+            for (res, imp) in p.orderedSteals {
+                out.line("  STEALS \(res) from: \(imp.map { topo.destinations[$0]?.label ?? $0 }.joined(separator: ", "))")
+            }
+            st.commit(p, in: topo)
+            out.line("  ok via \(p.resources.joined(separator: ", "))")
+        }
+
+        let rb = try loader.project("hercules-rebuild")
+        var st = PlantSnapshot()
+        let monitors = rb.destinations.entries.filter { $0.value.kind == "monitor" }.map(\.key)
+        out.line("hercules-rebuild: ATEM 1 cameras 1-8 on the first 8 cart monitors, then a 9th")
+        for (i, dest) in monitors.prefix(8).enumerated() {
+            let cam = TopologyLoader.format("kx{n:02}", ["n": .int(i + 1)])
+            st.commit(rb.resolve(source: cam, destination: dest, state: st), in: rb)
+        }
+        show(rb, &st, "kx09", monitors[8])
+        show(rb, &st, "kx09", monitors[8], steal: true)
+        show(rb, &st, "kx02", "hd2.in1")
+        st.recording.insert("hd2.in1")
+        show(rb, &st, "kx40", "hd2.in1")
+
+        let hz = try loader.project("hercules")
+        st = PlantSnapshot()
+        out.line("\nhercules (as documented)")
+        show(hz, &st, "clean1", "hd1.in1")
+        show(hz, &st, "kx01", "cart.vh.out1", looks: ["denoise"])
+        show(hz, &st, "kx01", "cart.vh.out1", looks: ["lut:dit"])
+        show(hz, &st, "kx01", "nowhere")
+        show(hz, &st, "kx99", "cart.vh.out1")
+    }
+
     func demo(_ out: TextOut) throws {
         let rule = String(repeating: "=", count: 78)
         out.line(rule)
@@ -110,6 +155,7 @@ struct GoldenScenarios {
         route(out, topo, &st, "kx01", "cart.vh.out6")
         out.line("\n  Same request with confirm-before-steal (second press):")
         route(out, topo, &st, "kx01", "cart.vh.out6", steal: true)
+        out.line("  (Aux 2, 3 and 4 each feed one picture; the least recently used one goes)")
         let broken = st.routes.entries.filter { $0.value.broken }.map { topo.destinations[$0.key]?.label ?? $0.key }
         out.line("  now flagged broken (amber keys): \(broken.joined(separator: ", "))")
 

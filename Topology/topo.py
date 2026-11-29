@@ -252,6 +252,7 @@ class State:
     carries: dict[str, tuple] = field(default_factory=dict)       # resource -> signature
     routes: dict[str, dict] = field(default_factory=dict)         # destination -> route
     recording: set[str] = field(default_factory=set)              # protected sinks (hd1.in1 ...)
+    clock: int = 0                                                # bumped by every commit
 
 
 @dataclass
@@ -295,6 +296,144 @@ def neighbours(topo: Topology, port: str):
         yield f"{dev.id}.out{num}", f"{dev.id}.out{num}", dev.tag, None
 
 
+PENALTY = 1000   # a refused hop, in the relaxed search that explains a refusal
+
+
+def _consumers(state: State, resource: str, dest: str) -> list[str]:
+    """Destinations other than `dest` whose live route uses `resource`, in route order."""
+    return [d for d, r in state.routes.items() if resource in r["resources"] and d != dest]
+
+
+def _wants(tag: str, want: str | None) -> bool:
+    return bool(want) and (tag == want or tag.split(":")[0] == want)
+
+
+def _search(topo: Topology, state: State, source: str, dest: str, transforms: tuple,
+            allow_steal: bool, relaxed: bool = False):
+    """Cheapest path as a list of hops (from_port, resource, command, looks_done, steal, blocker).
+
+    Cost is (hops + steal cost, recency) compared in that order. Among steals that cost
+    the same, the resource whose pictures were used least recently loses.
+    With relaxed=True every hop the real search refuses is allowed at PENALTY and keeps a
+    `blocker`, and an empty insert counts as filled: the cheapest relaxed path names what
+    blocks the request. Returns None if there is no path at all."""
+    src = topo.sources[source]
+    protected = protected_destinations(topo, state)
+    empty = {ins["send"]: (ins_id, ins) for ins_id, ins in topo.inserts.items()
+             if relaxed and not ins["filled_by"]}
+    counter = itertools.count()
+    start = (src["port"], 0)                              # (port, transforms satisfied)
+    heap = [((0, 0), next(counter), start, [])]
+    best = {start: (0, 0)}
+    while heap:
+        cost, _, (port, done), hops = heapq.heappop(heap)
+        if port == dest and done == len(transforms):
+            return hops
+        want = transforms[done] if done < len(transforms) else None
+        steps = [(nxt, res, tag, cmd, None) for nxt, res, tag, cmd in neighbours(topo, port)]
+        if port in empty:                                 # relaxed: as if the insert were filled
+            ins_id, ins = empty[port]
+            if want and want.split(":")[0] == ins["transform"]:
+                steps.append((ins["return"], None, want, None, ("empty", ins_id)))
+        for nxt, res, tag, cmd, blocker in steps:
+            ndone = done
+            if tag:
+                if _wants(tag, want):
+                    ndone += 1
+                else:
+                    continue                              # never add a look nobody asked for
+            step, recency, steal = 1, 0, False
+            if res and res in topo.pinned and topo.pinned[res] != source:
+                if not relaxed:
+                    continue                              # pinned resource: fixed duty, never a hop
+                blocker = ("pinned", res)
+            elif res and res != dest:
+                sig = (source, transforms[:ndone])
+                current = state.carries.get(res)
+                users = _consumers(state, res, dest)
+                if current == sig:
+                    step = 0                              # already carrying this exact signal: share it
+                elif current is not None and users:
+                    if any(c in protected for c in users):
+                        if not relaxed:
+                            continue                      # feeds a protected destination
+                        blocker = ("protected", res)
+                    elif not allow_steal:
+                        if not relaxed:
+                            continue                      # occupied by someone else
+                        blocker = ("busy", res)
+                    else:
+                        step, steal = 50 * len(users), True
+                        recency = 1 + max(state.routes[c].get("used", 0) for c in users)
+            if blocker:
+                step += PENALTY
+            key = (nxt, ndone)
+            ncost = (cost[0] + step, cost[1] + recency)
+            if ncost < best.get(key, (1 << 30, 0)):
+                best[key] = ncost
+                heapq.heappush(heap, (ncost, next(counter), key,
+                                      hops + [(port, res, cmd, ndone, steal, blocker)]))
+    return None
+
+
+def _blocked(topo: Topology, state: State, source: str, dest: str, res: str, sig: tuple) -> bool:
+    """Would the strict search refuse `res` for this signal (without a steal)?"""
+    if res in topo.pinned and topo.pinned[res] != source:
+        return True
+    current = state.carries.get(res)
+    return current is not None and current != sig and bool(_consumers(state, res, dest))
+
+
+def _cable_targets(topo: Topology, port: str) -> list[str]:
+    return [port_info(topo, w.dst)[0].id for w in topo.wires
+            if w.src == port and port_info(topo, w.dst) is not None]
+
+
+def explain_refusal(topo: Topology, state: State, source: str, dest: str,
+                    transforms: tuple, allow_steal: bool) -> str:
+    """Name what blocks a request the strict search refused."""
+    name, dlabel = topo.sources[source]["name"], topo.destinations[dest]["label"]
+    hops = _search(topo, state, source, dest, transforms, allow_steal, relaxed=True)
+    if hops is None:
+        if transforms:
+            return f"nothing between {name} and {dlabel} can add {'+'.join(transforms)}"
+        return f"no cabled path from {name} to {dlabel}"
+
+    def labels(res):
+        return ", ".join(topo.destinations[d]["label"] for d in _consumers(state, res, dest))
+
+    parts, kinds = [], []
+    for port, res, _, done, _, blocker in hops:
+        if not blocker:
+            continue
+        kind, what = blocker
+        kinds.append(kind)
+        if kind == "empty":
+            parts.append(f"{topo.inserts[what]['label']} insert is empty")
+        elif kind == "pinned":
+            pin = topo.pinned[what]
+            parts.append(f"{what} is pinned to {topo.sources.get(pin, {}).get('name', pin)}")
+        elif kind == "protected":
+            parts.append(f"{what} feeds protected {labels(what)}")
+        else:
+            # A pool: every sibling the same device could use to reach the same place is busy.
+            dev = port_info(topo, port)[0]
+            targets = _cable_targets(topo, what)
+            sig = (source, transforms[:done])
+            pool = [r for _, r, _, _ in neighbours(topo, port)
+                    if r and targets and _cable_targets(topo, r) == targets]
+            if len(pool) > 1 and all(_blocked(topo, state, source, dest, r, sig) for r in pool):
+                kind_word = "auxes" if port_info(topo, what)[1] == "aux" else "outputs"
+                target = topo.devices[targets[0]].label
+                parts.append(f"all {len(pool)} {dev.label} {kind_word} feeding {target} are busy")
+            else:
+                parts.append(f"{what} is in use by {labels(what)}")
+    reason = "no free path: " + "; ".join(parts)
+    if kinds and all(k == "busy" for k in kinds) and not allow_steal:
+        reason += " -- a second press steals"
+    return reason
+
+
 def resolve(topo: Topology, state: State, source: str, dest: str,
             transforms: tuple = (), allow_steal: bool = False) -> Plan:
     src = topo.sources.get(source)
@@ -305,55 +444,20 @@ def resolve(topo: Topology, state: State, source: str, dest: str,
     protected = protected_destinations(topo, state)
     if dest in protected:
         return Plan(False, reason=f"{dest} is protected ({topo.destinations[dest]['label']})")
-
-    def consumers(resource):
-        return [d for d, r in state.routes.items() if resource in r["resources"] and d != dest]
-
-    counter = itertools.count()
-    start = (src["port"], 0)                              # (port, transforms satisfied)
-    heap = [(0, next(counter), start, [])]
-    best = {start: 0}
-    while heap:
-        cost, _, (port, done), hops = heapq.heappop(heap)
-        if port == dest and done == len(transforms):
-            plan = Plan(True)
-            for res, cmd, sig_done, steal in hops:
-                if res:
-                    plan.resources.append(res)
-                    if cmd:
-                        plan.commands.append(cmd)
-                    if steal:
-                        plan.steals[res] = consumers(res)
-                    elif state.carries.get(res) == (source, transforms[:sig_done]) and res != dest:
-                        plan.shared.append(res)
-            return plan
-        for nxt, res, tag, cmd in neighbours(topo, port):
-            ndone = done
-            if tag:
-                want = transforms[done] if done < len(transforms) else None
-                if want and (tag == want or tag.split(":")[0] == want):
-                    ndone += 1
-                else:
-                    continue                              # never add a look nobody asked for
-            step, steal = 1, False
-            if res and res in topo.pinned and topo.pinned[res] != source:
-                continue                                  # pinned resource: fixed duty, never a hop
-            if res and res != dest:
-                sig = (source, transforms[:ndone])
-                current = state.carries.get(res)
-                if current == sig:
-                    step = 0                              # already carrying this exact signal: share it
-                elif current is not None and consumers(res):
-                    if any(c in protected for c in consumers(res)) or not allow_steal:
-                        continue                          # occupied by someone else
-                    step, steal = 50 * len(consumers(res)), True
-            key = (nxt, ndone)
-            ncost = cost + step
-            if ncost < best.get(key, 1 << 30):
-                best[key] = ncost
-                heapq.heappush(heap, (ncost, next(counter), key,
-                                      hops + [(res, cmd, ndone, steal)]))
-    return Plan(False, reason="no free path (every route is blocked, occupied, or needs an empty insert)")
+    hops = _search(topo, state, source, dest, transforms, allow_steal)
+    if hops is None:
+        return Plan(False, reason=explain_refusal(topo, state, source, dest, transforms, allow_steal))
+    plan = Plan(True)
+    for _, res, cmd, sig_done, steal, _ in hops:
+        if res:
+            plan.resources.append(res)
+            if cmd:
+                plan.commands.append(cmd)
+            if steal:
+                plan.steals[res] = _consumers(state, res, dest)
+            elif state.carries.get(res) == (source, transforms[:sig_done]) and res != dest:
+                plan.shared.append(res)
+    return plan
 
 
 def commit(topo: Topology, state: State, source: str, dest: str, plan: Plan, transforms=()):
@@ -372,8 +476,9 @@ def commit(topo: Topology, state: State, source: str, dest: str, plan: Plan, tra
         sig_by_res[res] = (source, tuple(transforms[:done]))
     for res, sig in sig_by_res.items():
         state.carries[res] = sig
+    state.clock += 1
     state.routes[dest] = {"source": source, "transforms": transforms,
-                          "resources": plan.resources, "broken": False}
+                          "resources": plan.resources, "broken": False, "used": state.clock}
     if old:   # release anything only the old route used
         for res in old["resources"]:
             if res not in plan.resources and not any(res in r["resources"]
@@ -450,6 +555,7 @@ def run_demo():
     route(topo, st, "kx01", "cart.vh.out6")
     print("\n  Same request with confirm-before-steal (second press):")
     route(topo, st, "kx01", "cart.vh.out6", steal=True)
+    print("  (Aux 2, 3 and 4 each feed one picture; the least recently used one goes)")
     broken = [topo.destinations[d]["label"] for d, r in st.routes.items() if r.get("broken")]
     print(f"  now flagged broken (amber keys): {', '.join(broken)}")
 
@@ -491,6 +597,47 @@ def run_load_test(path: Path):
           f"{ok} routed, {refused} refused without stealing")
 
 
+def run_refusals():
+    """One request per kind of refusal, so both engines name blockers the same way."""
+    def show(topo, st, src, dst, tf=(), steal=False):
+        p = resolve(topo, st, src, dst, tf, steal)
+        tag = f" + {'+'.join(tf)}" if tf else ""
+        sname = topo.sources[src]["name"] if src in topo.sources else src
+        dname = topo.destinations[dst]["label"] if dst in topo.destinations else dst
+        print(f"> {sname}{tag}  ->  {dname}"
+              + ("  (second press)" if steal else ""))
+        if not p.ok:
+            print(f"  REFUSED: {p.reason}")
+            return p
+        for res, imp in p.steals.items():
+            print(f"  STEALS {res} from: {', '.join(topo.destinations[d]['label'] for d in imp)}")
+        commit(topo, st, src, dst, p, tf)
+        print(f"  ok via {', '.join(p.resources)}")
+        return p
+
+    rb = load_project(ROOT / "projects" / "hercules-rebuild.yaml")
+    st = State()
+    monitors = [d for d, m in rb.destinations.items() if m.get("kind") == "monitor"]
+    print("hercules-rebuild: ATEM 1 cameras 1-8 on the first 8 cart monitors, then a 9th")
+    for i, dest in enumerate(monitors[:8]):
+        cam = f"kx{i + 1:02}"
+        commit(rb, st, cam, dest, resolve(rb, st, cam, dest))
+    show(rb, st, "kx09", monitors[8])
+    show(rb, st, "kx09", monitors[8], steal=True)
+    show(rb, st, "kx02", "hd2.in1")
+    st.recording.add("hd2.in1")
+    show(rb, st, "kx40", "hd2.in1")
+
+    hz = load_project(ROOT / "projects" / "hercules.yaml")
+    st = State()
+    print("\nhercules (as documented)")
+    show(hz, st, "clean1", "hd1.in1")
+    show(hz, st, "kx01", "cart.vh.out1", ("denoise",))
+    show(hz, st, "kx01", "cart.vh.out1", ("lut:dit",))
+    show(hz, st, "kx01", "nowhere")
+    show(hz, st, "kx99", "cart.vh.out1")
+
+
 def export_json(out_dir: Path):
     """Mirror every YAML file as JSON, same structure, for the Swift loader (no YAML lib in Nexus).
 
@@ -522,6 +669,7 @@ def write_golden(out_dir: Path):
         "loadtest-hercules.txt": lambda: run_load_test(ROOT / "projects/hercules.yaml"),
         "loadtest-hercules-rebuild.txt": lambda: run_load_test(ROOT / "projects/hercules-rebuild.yaml"),
         "demo.txt": run_demo,
+        "refusals.txt": run_refusals,
     }
     for name, fn in jobs.items():
         buf = io.StringIO()
