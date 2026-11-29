@@ -1,0 +1,58 @@
+# Nexus topology model (prototype)
+
+A project-agnostic description of a video plant, plus a resolver that turns
+"this source, this look, to that destination" into device commands.
+`topo.py` is the reference for the Swift engine; it plans only, it never talks to hardware.
+
+## Layers (each a separate file, each reusable)
+
+| Layer | File | Changes when |
+|---|---|---|
+| Equipment library | `library/equipment.yaml` | you buy a new kind of device |
+| Workstation standard | `workstations/smartcart-40.yaml` | the cart build changes |
+| Workstation variant | `workstations/smartcart-40.<cart>.yaml` | one cart differs (ports 25-40) |
+| Project / deployment | `projects/<show>.yaml` | every show |
+| Live state | not a file -- Nexus device readback | every second |
+
+A project names the workstations it uses (`cart: {use: smartcart-40.dtsv2}`),
+adds its own devices and cables, binds slots (cam.A, insert ext_lut_a) to real
+things, and declares operator views. The engine and Stream Deck plugin never
+change between Hercules and a 3-camera show.
+
+## Rules the files follow
+
+- Ports are 1-based everywhere (`vh.in7`, `atem1.aux3`, `atem1.mv2`). Drivers convert.
+- Every project wire carries `evidence: diagram | companion | planned | verified`.
+  Only a commissioning check may write `verified`.
+- A project wire that lands on a port the workstation already names must say
+  `replaces: <label>`, so repurposing a cart port is deliberate, not silent.
+- Looks are qualified transforms: `lut:cart` (sheet "Int Lut"), `lut:dit`
+  (sheet "Ext Lut", an insert the project fills), `downconvert_1080`.
+- Camera arrays are data: `cameras.count` + wiring rules. 36 -> 42 is a number.
+
+## Run
+
+```
+python3 topo.py validate projects/hercules.yaml
+```
+
+```
+python3 topo.py validate projects/hercules.yaml --cameras 42
+```
+
+```
+python3 topo.py demo
+```
+
+```
+python3 topo.py loadtest projects/hercules-rebuild.yaml
+```
+
+After changing any YAML or `topo.py`, regenerate the JSON mirror (what Nexus loads)
+and the golden outputs (what the Swift tests compare against):
+
+```
+python3 topo.py tojson && python3 topo.py golden
+```
+
+Needs Python 3.10+ and PyYAML (`pip3 install pyyaml`).

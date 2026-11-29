@@ -1,0 +1,75 @@
+{
+  "models": {
+    "bmd.atem.constellation.8k.uhd": {
+      "composites": {
+        "count": 4,
+        "prefix": "mv",
+        "windows": 16
+      },
+      "driver": "atem",
+      "inputs": 40,
+      "notes": "Processor, not a patch cable -- aux carries switcher audio, input is re-synced.",
+      "selectors": {
+        "count": 24,
+        "prefix": "aux"
+      },
+      "vendor": "Blackmagic Design"
+    },
+    "bmd.hyperdeck.extreme.8k": {
+      "behaviour": "sink",
+      "driver": "hyperdeck",
+      "inputs": 1,
+      "protect_when": "recording",
+      "vendor": "Blackmagic Design"
+    },
+    "bmd.videohub.20x20.12g": {
+      "behaviour": "matrix",
+      "driver": "videohub",
+      "inputs": 20,
+      "locks": "per_ip",
+      "outputs": 20,
+      "vendor": "Blackmagic Design"
+    },
+    "bmd.videohub.40x40.12g": {
+      "behaviour": "matrix",
+      "driver": "videohub",
+      "inputs": 40,
+      "locks": "per_ip",
+      "outputs": 40,
+      "vendor": "Blackmagic Design"
+    },
+    "decimator.md-hx": {
+      "behaviour": "transform",
+      "pairs": 1,
+      "transform": "downconvert_1080"
+    },
+    "generic.witcam": {
+      "behaviour": "source",
+      "outputs": 1
+    },
+    "lut.box": {
+      "behaviour": "transform",
+      "pairs": 1,
+      "transform": "lut"
+    },
+    "monitor": {
+      "behaviour": "sink",
+      "inputs": 1
+    },
+    "patch.point": {
+      "behaviour": "passthru",
+      "pairs": 1
+    },
+    "red.komodo-x": {
+      "behaviour": "source",
+      "driver": "rcp2",
+      "outputs": 1,
+      "vendor": "RED"
+    },
+    "sdi.da.1x4": {
+      "behaviour": "passthru",
+      "fanout": 4
+    }
+  },
+  "schema": "nexus-topology/0.1"
+}

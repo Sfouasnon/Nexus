@@ -1,0 +1,77 @@
+# Equipment library: what a KIND of device can do. No project, cart or IP here.
+# Port numbers in every file are 1-based (silkscreen / operator numbering).
+# Drivers convert to each protocol's own base (Videohub 0-based, ATEM aux 0-based, etc.).
+#
+# Port behaviours the resolver understands:
+#   matrix     every output can select any input (one source per output)
+#   selector   named outputs (aux) that each select one input
+#   composite  outputs built from several inputs (multiviewer) -- a source, never a hop
+#   transform  fixed in->out pairs that change the signal (LUT, down-convert)
+#   passthru   fixed in->out pairs that don't change the signal (DA, patch bay)
+#   sink / source
+
+schema: nexus-topology/0.1
+
+models:
+  bmd.videohub.40x40.12g:
+    vendor: Blackmagic Design
+    driver: videohub            # TCP 9990, Nexus VideohubClient
+    behaviour: matrix
+    inputs: 40
+    outputs: 40
+    locks: per_ip               # O/U/L lock ownership is per client IP
+
+  bmd.videohub.20x20.12g:
+    vendor: Blackmagic Design
+    driver: videohub
+    behaviour: matrix
+    inputs: 20
+    outputs: 20
+    locks: per_ip
+
+  bmd.atem.constellation.8k.uhd:   # Constellation 8K in HD/UHD mode
+    vendor: Blackmagic Design
+    driver: atem                # Switcher SDK, Nexus ATEMController
+    inputs: 40
+    selectors: {prefix: aux, count: 24}
+    composites: {prefix: mv, count: 4, windows: 16}
+    notes: Processor, not a patch cable -- aux carries switcher audio, input is re-synced.
+
+  bmd.hyperdeck.extreme.8k:
+    vendor: Blackmagic Design
+    driver: hyperdeck           # TCP 9993
+    behaviour: sink
+    inputs: 1
+    protect_when: recording     # dynamic protection from transport state
+
+  red.komodo-x:
+    vendor: RED
+    driver: rcp2
+    behaviour: source
+    outputs: 1                  # 12G SDI
+
+  generic.witcam:
+    behaviour: source
+    outputs: 1
+
+  lut.box:                      # cart LUT box or DIT LUT box
+    behaviour: transform
+    transform: lut
+    pairs: 1
+
+  decimator.md-hx:              # USB-only control: modelled passive
+    behaviour: transform
+    transform: downconvert_1080
+    pairs: 1
+
+  sdi.da.1x4:
+    behaviour: passthru
+    fanout: 4
+
+  monitor:
+    behaviour: sink
+    inputs: 1
+
+  patch.point:                  # a patch-bay jack or an outside-world tie
+    behaviour: passthru
+    pairs: 1

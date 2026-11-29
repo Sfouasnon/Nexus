@@ -1,0 +1,287 @@
+{
+  "cameras": {
+    "bank_size": 4,
+    "count": 36,
+    "group": "array",
+    "id": "kx{n:02}",
+    "model": "red.komodo-x",
+    "name": "{bank}{pos} Cam",
+    "wiring": [
+      {
+        "evidence": "diagram",
+        "first_input": 1,
+        "range": [
+          1,
+          36
+        ],
+        "to": "atem1"
+      },
+      {
+        "evidence": "planned",
+        "first_input": 9,
+        "range": [
+          37,
+          42
+        ],
+        "to": "atem2"
+      }
+    ]
+  },
+  "composites": {
+    "atem1.mv1": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 1"
+    },
+    "atem1.mv2": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 2"
+    },
+    "atem1.mv3": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 3"
+    },
+    "atem1.mv4": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 4"
+    }
+  },
+  "destinations": {
+    "hd1.in1": {
+      "kind": "recorder",
+      "label": "HyperDeck 1 record",
+      "protect": "while_recording"
+    },
+    "hd2.in1": {
+      "kind": "recorder",
+      "label": "HyperDeck 2 record",
+      "protect": "while_recording"
+    }
+  },
+  "devices": {
+    "atem1": {
+      "host": "172.20.114.187",
+      "label": "ATEM 1",
+      "model": "bmd.atem.constellation.8k.uhd"
+    },
+    "atem2": {
+      "host": "172.20.114.188",
+      "label": "ATEM 2",
+      "model": "bmd.atem.constellation.8k.uhd"
+    },
+    "hd1": {
+      "host": "172.20.114.184",
+      "label": "HyperDeck 1",
+      "model": "bmd.hyperdeck.extreme.8k"
+    },
+    "hd2": {
+      "host": "172.20.114.185",
+      "label": "HyperDeck 2",
+      "model": "bmd.hyperdeck.extreme.8k"
+    }
+  },
+  "label": "Hercules 4D Volumetric Capture",
+  "project": "hercules",
+  "sources": {
+    "clean1": {
+      "check": "Videohub in5 'Clean Feed Live' -- which device/aux feeds it?",
+      "external": true,
+      "group": "feeds",
+      "name": "Clean Feed 1"
+    },
+    "clean2": {
+      "check": "Videohub in6 'Clean Feed Live' -- which device/aux feeds it?",
+      "external": true,
+      "group": "feeds",
+      "name": "Clean Feed 2"
+    },
+    "wit1": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 1"
+    },
+    "wit2": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 2"
+    },
+    "wit3": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 3"
+    },
+    "wit4": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 4"
+    }
+  },
+  "todo_destinations": [
+    "Floor Monitor 1",
+    "Floor Monitor 2",
+    "Floor Monitor 3",
+    "Front of House Monitor",
+    "Peacock House Video Distro"
+  ],
+  "views": {
+    "addl_1": {
+      "destination": "cart.vh.out8",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams",
+        "feeds"
+      ],
+      "label": "Add'l 1",
+      "replaces_pages": "Add' 1 82-92"
+    },
+    "addl_2": {
+      "destination": "cart.vh.out9",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams",
+        "feeds"
+      ],
+      "label": "Add'l 2",
+      "replaces_pages": "Add' 2 71-81"
+    },
+    "smartcart_main": {
+      "destination": "cart.vh.out2",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams",
+        "feeds"
+      ],
+      "label": "Smart Cart",
+      "replaces_pages": "SM Cart 102-103"
+    }
+  },
+  "wires": [
+    {
+      "evidence": "diagram",
+      "from": "wit1.out1",
+      "to": "atem2.in1"
+    },
+    {
+      "evidence": "diagram",
+      "from": "wit2.out1",
+      "to": "atem2.in2"
+    },
+    {
+      "evidence": "diagram",
+      "from": "wit3.out1",
+      "to": "atem2.in3"
+    },
+    {
+      "evidence": "diagram",
+      "from": "wit4.out1",
+      "to": "atem2.in4"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv1",
+      "to": "atem1.in37"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv2",
+      "to": "atem1.in38"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv3",
+      "to": "atem1.in39"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv4",
+      "to": "atem1.in40"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv1",
+      "to": "atem2.in5"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv2",
+      "to": "atem2.in6"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv3",
+      "to": "atem2.in7"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv4",
+      "to": "atem2.in8"
+    },
+    {
+      "evidence": "companion",
+      "from": "atem1.aux1",
+      "replaces": "A 5OC",
+      "to": "cart.vh.in1"
+    },
+    {
+      "evidence": "companion",
+      "from": "atem1.aux2",
+      "replaces": "B 5OC",
+      "to": "cart.vh.in2"
+    },
+    {
+      "evidence": "companion",
+      "from": "atem1.aux3",
+      "replaces": "C 5OC",
+      "to": "cart.vh.in3"
+    },
+    {
+      "evidence": "companion",
+      "from": "atem1.aux4",
+      "replaces": "A 7OC",
+      "to": "cart.vh.in4"
+    },
+    {
+      "evidence": "companion",
+      "from": "clean1.out1",
+      "replaces": "B 7OC",
+      "to": "cart.vh.in5"
+    },
+    {
+      "evidence": "companion",
+      "from": "clean2.out1",
+      "replaces": "C 7OC",
+      "to": "cart.vh.in6"
+    },
+    {
+      "evidence": "companion",
+      "from": "atem2.aux1",
+      "replaces": "Demo",
+      "to": "cart.vh.in16"
+    },
+    {
+      "evidence": "companion",
+      "from": "atem2.aux2",
+      "replaces": "A Dirty",
+      "to": "cart.vh.in17"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.aux24",
+      "to": "hd1.in1"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem2.aux24",
+      "to": "hd2.in1"
+    }
+  ],
+  "workstations": {
+    "cart": {
+      "evidence": "confirmed",
+      "host": "172.20.114.84",
+      "use": "smartcart-40.technoprops"
+    }
+  }
+}

@@ -1,0 +1,285 @@
+{
+  "cameras": {
+    "bank_size": 4,
+    "count": 42,
+    "group": "array",
+    "id": "kx{n:02}",
+    "model": "red.komodo-x",
+    "name": "{bank}{pos} Cam",
+    "wiring": [
+      {
+        "evidence": "diagram",
+        "first_input": 1,
+        "range": [
+          1,
+          36
+        ],
+        "to": "atem1"
+      },
+      {
+        "evidence": "planned",
+        "first_input": 9,
+        "range": [
+          37,
+          42
+        ],
+        "to": "atem2"
+      }
+    ]
+  },
+  "composites": {
+    "atem1.mv1": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 1"
+    },
+    "atem1.mv2": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 2"
+    },
+    "atem1.mv3": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 3"
+    },
+    "atem1.mv4": {
+      "group": "multiviews",
+      "name": "ATEM1 Multi 4"
+    }
+  },
+  "destinations": {
+    "hd1.in1": {
+      "kind": "recorder",
+      "label": "HyperDeck 1 record",
+      "protect": "while_recording"
+    },
+    "hd2.in1": {
+      "kind": "recorder",
+      "label": "HyperDeck 2 record",
+      "protect": "while_recording"
+    }
+  },
+  "devices": {
+    "atem1": {
+      "host": "172.20.114.187",
+      "label": "ATEM 1",
+      "model": "bmd.atem.constellation.8k.uhd"
+    },
+    "atem2": {
+      "host": "172.20.114.188",
+      "label": "ATEM 2",
+      "model": "bmd.atem.constellation.8k.uhd"
+    },
+    "hd1": {
+      "host": "172.20.114.184",
+      "label": "HyperDeck 1",
+      "model": "bmd.hyperdeck.extreme.8k"
+    },
+    "hd2": {
+      "host": "172.20.114.185",
+      "label": "HyperDeck 2",
+      "model": "bmd.hyperdeck.extreme.8k"
+    }
+  },
+  "label": "Hercules 4D Volumetric Capture -- rebuilt for Nexus (PLANNED)",
+  "pinned": {
+    "atem1.aux20": "atem1.mv1",
+    "atem1.aux21": "atem1.mv2",
+    "atem1.aux22": "atem1.mv3",
+    "atem1.aux23": "atem1.mv4"
+  },
+  "project": "hercules-rebuild",
+  "sources": {
+    "wit1": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 1"
+    },
+    "wit2": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 2"
+    },
+    "wit3": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 3"
+    },
+    "wit4": {
+      "group": "witcams",
+      "model": "generic.witcam",
+      "name": "Witcam 4"
+    }
+  },
+  "todo_destinations": [
+    "Floor Monitor 1",
+    "Floor Monitor 2",
+    "Floor Monitor 3",
+    "Front of House Monitor",
+    "Peacock House Video Distro"
+  ],
+  "views": {
+    "addl_1": {
+      "destination": "cart.vh.out8",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams"
+      ],
+      "label": "Add'l 1",
+      "replaces_pages": "Add' 1 82-92"
+    },
+    "addl_2": {
+      "destination": "cart.vh.out9",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams"
+      ],
+      "label": "Add'l 2",
+      "replaces_pages": "Add' 2 71-81"
+    },
+    "smartcart_main": {
+      "destination": "cart.vh.out2",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams"
+      ],
+      "label": "Smart Cart",
+      "replaces_pages": "SM Cart 102-103"
+    }
+  },
+  "wires": [
+    {
+      "evidence": "diagram",
+      "from": "wit1.out1",
+      "to": "atem2.in1"
+    },
+    {
+      "evidence": "diagram",
+      "from": "wit2.out1",
+      "to": "atem2.in2"
+    },
+    {
+      "evidence": "diagram",
+      "from": "wit3.out1",
+      "to": "atem2.in3"
+    },
+    {
+      "evidence": "diagram",
+      "from": "wit4.out1",
+      "to": "atem2.in4"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv1",
+      "to": "atem1.in37"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv2",
+      "to": "atem1.in38"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv3",
+      "to": "atem1.in39"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.mv4",
+      "to": "atem1.in40"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux20",
+      "to": "atem2.in5"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux21",
+      "to": "atem2.in6"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux22",
+      "to": "atem2.in7"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux23",
+      "to": "atem2.in8"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux1",
+      "to": "cart.vh.in30"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux2",
+      "to": "cart.vh.in31"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux3",
+      "to": "cart.vh.in32"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux4",
+      "to": "cart.vh.in33"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux5",
+      "to": "cart.vh.in34"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux6",
+      "to": "cart.vh.in35"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux7",
+      "to": "cart.vh.in36"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem1.aux8",
+      "to": "cart.vh.in37"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem2.aux1",
+      "to": "cart.vh.in38"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem2.aux2",
+      "to": "cart.vh.in39"
+    },
+    {
+      "evidence": "planned",
+      "from": "atem2.aux3",
+      "to": "cart.vh.in40"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem1.aux24",
+      "to": "hd1.in1"
+    },
+    {
+      "evidence": "diagram",
+      "from": "atem2.aux24",
+      "to": "hd2.in1"
+    }
+  ],
+  "workstations": {
+    "cart": {
+      "evidence": "confirmed",
+      "host": "172.20.114.84",
+      "use": "smartcart-40.technoprops"
+    }
+  }
+}

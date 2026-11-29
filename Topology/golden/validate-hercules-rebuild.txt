@@ -1,0 +1,4 @@
+  [WARN] insert cart.ext_lut_a (A Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_b (B Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_c (C Ext LUT) is empty -- routes needing it are unavailable
+  [INFO] 79 wires, 67 not cable-verified (diagram/companion/planned)

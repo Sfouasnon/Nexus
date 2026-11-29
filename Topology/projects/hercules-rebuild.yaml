@@ -1,0 +1,104 @@
+# Hercules REBUILD (planned) -- compare with hercules.yaml. One DEPLOYMENT of the model, not the model itself.
+#
+# Evidence key (every wire carries one):
+#   diagram   Full_Hercules_Signal_Flow.jpg
+#   companion ILMMAC2548 2026-01-27 .companionconfig (button + trigger pairs)
+#   planned   not built yet
+# Nothing here is cable-verified. `verified` flips only from a commissioning check.
+
+project: hercules-rebuild
+label: Hercules 4D Volumetric Capture -- rebuilt for Nexus (PLANNED)
+
+workstations:
+  cart: {use: smartcart-40.technoprops, host: 172.20.114.84, evidence: confirmed}
+
+devices:
+  atem1: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.187, label: ATEM 1}
+  atem2: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.188, label: ATEM 2}
+  hd1:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.184, label: HyperDeck 1}
+  hd2:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.185, label: HyperDeck 2}
+
+# Camera array as DATA. 36 -> 42 is a change to `count` (and a wiring rule for 37+).
+cameras:
+  count: 42
+  model: red.komodo-x
+  id: "kx{n:02}"
+  name: "{bank}{pos} Cam"        # n=1 -> AA Cam ... n=23 -> FC Cam ... n=36 -> ID Cam
+  bank_size: 4
+  group: array
+  wiring:
+    - {range: [1, 36],  to: atem1, first_input: 1,  evidence: diagram}
+    - {range: [37, 42], to: atem2, first_input: 9,  evidence: planned}
+
+sources:
+  wit1: {model: generic.witcam, name: Witcam 1, group: witcams}
+  wit2: {model: generic.witcam, name: Witcam 2, group: witcams}
+  wit3: {model: generic.witcam, name: Witcam 3, group: witcams}
+  wit4: {model: generic.witcam, name: Witcam 4, group: witcams}
+
+wires:
+  - {from: wit1.out1, to: atem2.in1, evidence: diagram}
+  - {from: wit2.out1, to: atem2.in2, evidence: diagram}
+  - {from: wit3.out1, to: atem2.in3, evidence: diagram}
+  - {from: wit4.out1, to: atem2.in4, evidence: diagram}
+
+  # Multiview loopbacks stay as drawn: ATEM 1 MV1-4 -> its own inputs 37-40.
+  - {from: atem1.mv1, to: atem1.in37, evidence: diagram}
+  - {from: atem1.mv2, to: atem1.in38, evidence: diagram}
+  - {from: atem1.mv3, to: atem1.in39, evidence: diagram}
+  - {from: atem1.mv4, to: atem1.in40, evidence: diagram}
+  # REBUILD: ATEM 2 gets ATEM 1's multis from ATEM 1 Aux 20-23 (which select
+  # inputs 37-40), not from the MV outputs directly. No DA needed.
+  - {from: atem1.aux20, to: atem2.in5, evidence: planned}
+  - {from: atem1.aux21, to: atem2.in6, evidence: planned}
+  - {from: atem1.aux22, to: atem2.in7, evidence: planned}
+  - {from: atem1.aux23, to: atem2.in8, evidence: planned}
+
+  # REBUILD: returns land on the Technoprops cart's uncabled inputs 30-40,
+  # so the cart standard (5OC/7OC, LUT and Decimator loops) is left intact.
+  - {from: atem1.aux1, to: cart.vh.in30, evidence: planned}
+  - {from: atem1.aux2, to: cart.vh.in31, evidence: planned}
+  - {from: atem1.aux3, to: cart.vh.in32, evidence: planned}
+  - {from: atem1.aux4, to: cart.vh.in33, evidence: planned}
+  - {from: atem1.aux5, to: cart.vh.in34, evidence: planned}
+  - {from: atem1.aux6, to: cart.vh.in35, evidence: planned}
+  - {from: atem1.aux7, to: cart.vh.in36, evidence: planned}
+  - {from: atem1.aux8, to: cart.vh.in37, evidence: planned}
+  - {from: atem2.aux1, to: cart.vh.in38, evidence: planned}
+  - {from: atem2.aux2, to: cart.vh.in39, evidence: planned}
+  - {from: atem2.aux3, to: cart.vh.in40, evidence: planned}
+
+  # Recording
+  - {from: atem1.aux24, to: hd1.in1, evidence: diagram}
+  - {from: atem2.aux24, to: hd2.in1, evidence: diagram}
+
+# Fixed-duty auxes: the resolver may never re-source these.
+pinned:
+  atem1.aux20: atem1.mv1
+  atem1.aux21: atem1.mv2
+  atem1.aux22: atem1.mv3
+  atem1.aux23: atem1.mv4
+
+destinations:
+  hd1.in1: {label: HyperDeck 1 record, kind: recorder, protect: while_recording}
+  hd2.in1: {label: HyperDeck 2 record, kind: recorder, protect: while_recording}
+  # Floor Monitors 1-3, Front of House, Peacock distro: fed from the Videohub
+  # in the diagram, output numbers unknown.
+todo_destinations: [Floor Monitor 1, Floor Monitor 2, Floor Monitor 3, Front of House Monitor, Peacock House Video Distro]
+
+# Each ATEM's multiviews are offered as sources in their own right.
+composites:
+  atem1.mv1: {name: ATEM1 Multi 1, group: multiviews}
+  atem1.mv2: {name: ATEM1 Multi 2, group: multiviews}
+  atem1.mv3: {name: ATEM1 Multi 3, group: multiviews}
+  atem1.mv4: {name: ATEM1 Multi 4, group: multiviews}
+
+# Operator views replace the 55 Companion pages. One template per destination;
+# the camera list is paged from the `cameras` block, so 42 needs no new pages.
+views:
+  smartcart_main: {destination: cart.vh.out2, label: Smart Cart,
+                   groups: [array, multiviews, witcams], replaces_pages: "SM Cart 102-103"}
+  addl_1:         {destination: cart.vh.out8, label: "Add'l 1",
+                   groups: [array, multiviews, witcams], replaces_pages: "Add' 1 82-92"}
+  addl_2:         {destination: cart.vh.out9, label: "Add'l 2",
+                   groups: [array, multiviews, witcams], replaces_pages: "Add' 2 71-81"}

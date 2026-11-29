@@ -1,0 +1,18 @@
+# DTSv2 cart. Same witcam inputs as Technoprops; different send numbering.
+workstation: smartcart-40.dtsv2
+extends: smartcart-40
+inputs:
+  vh.in25: {label: Witcam 1,     slot: witcam.1, res: 1080p}
+  vh.in26: {label: Witcam 2,     slot: witcam.2, res: 1080p}
+  vh.in27: {label: Witcam 3,     slot: witcam.3, res: 1080p}
+  vh.in28: {label: Witcam 4,     slot: witcam.4, res: 1080p}
+  vh.in29: {label: Witcam Multi, slot: witcam.multi, res: 1080p}
+  # in30-40: sheet says "Cabled but not named" -> available to a project, no meaning yet
+spare_inputs: [30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40]
+destinations:
+  vh.out31: {label: Simulcam Out,     kind: send}
+  vh.out37: {label: Send 3 - Clean A, kind: send, to: machine_room}
+  vh.out38: {label: Send 4 - Clean B, kind: send, to: machine_room}
+  vh.out39: {label: Send 5 - Dirty A, kind: send, to: machine_room}
+  vh.out40: {label: Send 6 - Dirty B, kind: send, to: machine_room}
+spare_outputs: [32, 33, 34, 35, 36]   # "TBD"

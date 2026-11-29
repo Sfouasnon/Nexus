@@ -1,0 +1,75 @@
+{
+  "devices": {
+    "dit_lut_a": {
+      "label": "DIT LUT A",
+      "look": "dit",
+      "model": "lut.box"
+    }
+  },
+  "fill_inserts": {
+    "cart.ext_lut_a": "dit_lut_a"
+  },
+  "label": "Example 3-camera narrative",
+  "project": "example-3cam",
+  "sources": {
+    "camA": {
+      "group": "cameras",
+      "model": "generic.witcam",
+      "name": "A Cam"
+    },
+    "camB": {
+      "group": "cameras",
+      "model": "generic.witcam",
+      "name": "B Cam"
+    },
+    "camC": {
+      "group": "cameras",
+      "model": "generic.witcam",
+      "name": "C Cam"
+    }
+  },
+  "views": {
+    "top_left": {
+      "destination": "cart.vh.out1",
+      "groups": [
+        "cameras"
+      ],
+      "label": "Top Left"
+    },
+    "tvlogic_1": {
+      "destination": "cart.vh.out3",
+      "groups": [
+        "cameras"
+      ],
+      "label": "TV Logic 1",
+      "looks": [
+        "cam",
+        "lut:cart",
+        "lut:dit"
+      ]
+    }
+  },
+  "wires": [
+    {
+      "from": "camA.out1",
+      "replaces": "A 5OC",
+      "to": "cart.vh.in1"
+    },
+    {
+      "from": "camB.out1",
+      "replaces": "B 7OC",
+      "to": "cart.vh.in5"
+    },
+    {
+      "from": "camC.out1",
+      "replaces": "C 7OC",
+      "to": "cart.vh.in6"
+    }
+  ],
+  "workstations": {
+    "cart": {
+      "host": "192.168.10.50",
+      "use": "smartcart-40.dtsv2"
+    }
+  }
+}
