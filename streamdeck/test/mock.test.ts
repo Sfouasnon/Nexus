@@ -111,15 +111,15 @@ test("hello and snapshot: hercules-rebuild at 42 cameras", { skip }, async () =>
 	assert.equal(snapshot.sources.filter((s) => s.group === "array").length, 42);
 	assert.deepEqual(
 		snapshot.views.map((v) => v.label),
-		["Add'l 1", "Add'l 2", "Smart Cart"]
+		["Smart Cart", "Add'l 1", "Add'l 2"]
 	);
 	const mk2 = renderLayout(LAYOUTS["Nexus MK.2"]!, snapshot, newDeckState());
-	assert.equal(mk2["0,0"]!.secondary, "Add'l 1");
+	assert.equal(mk2["0,0"]!.secondary, "Smart Cart"); // views keep project-file order
 	assert.equal(mk2["0,1"]!.primary, "AA Cam");
 	assert.equal(mk2["2,2"]!.primary, "BD Cam"); // slot 7 = camera 8
-	assert.equal(mk2["3,0"]!.secondary, "1 / 7"); // 50 sources / 8 slots
+	assert.equal(mk2["3,0"]!.secondary, "1 / 7"); // 53 sources (42 cams, 4 witcams, 4 multis, 3 feeds) / 8 slots
 	const xl = renderLayout(LAYOUTS["Nexus XL"]!, snapshot, newDeckState());
-	assert.equal(xl["7,0"]!.secondary, "1 / 4"); // 50 / 16
+	assert.equal(xl["7,0"]!.secondary, "1 / 4"); // 53 / 16
 	assert.equal(xl["0,0"]!.highlight, false);
 	assert.equal(xl["1,0"]!.highlight, true); // view 1 is the active one
 });
@@ -129,7 +129,7 @@ test("route goes pending, then ok from readback, and the slot turns green", { sk
 	assert.equal(result.ok, true);
 	assert.match((result as { routeID?: string }).routeID ?? "", /^r-\d+$/);
 	await waitFor((s) => dest(s, "cart.vh.out8").state === "ok" && dest(s, "cart.vh.out8").source === "kx01", "confirm");
-	const face = sourceFace(bridge.snapshot, newDeckState(), 8, { slot: 0 }, null);
+	const face = sourceFace(bridge.snapshot, { ...newDeckState(), viewDestination: "cart.vh.out8" }, 8, { slot: 0 }, null);
 	assert.equal(face.tone, "ok");
 	const again = await bridge.route("kx01", [], "cart.vh.out8");
 	assert.equal(again.ok, true, "a second press re-sends the same route");
@@ -224,7 +224,7 @@ test("switching project to example-3cam redraws every slot with no deck setup", 
 	const after3 = await waitFor((s) => s.project.id === "example-3cam", "example-3cam");
 	const mk2After = renderLayout(LAYOUTS["Nexus MK.2"]!, after3, deck);
 
-	assert.equal(mk2After["0,0"]!.secondary, "Top Left");
+	assert.equal(mk2After["0,0"]!.secondary, "TV Logic 1");
 	assert.deepEqual(
 		["0,1", "1,1", "2,1", "3,1"].map((k) => mk2After[k]!.primary),
 		["A Cam", "B Cam", "C Cam", ""]
@@ -232,8 +232,8 @@ test("switching project to example-3cam redraws every slot with no deck setup", 
 	assert.equal(mk2After["3,0"]!.secondary, "1 / 1");
 
 	const xl = renderLayout(LAYOUTS["Nexus XL"]!, after3, newDeckState());
-	assert.equal(xl["1,0"]!.secondary, "Top Left");
-	assert.equal(xl["2,0"]!.secondary, "TV Logic 1");
+	assert.equal(xl["1,0"]!.secondary, "TV Logic 1");
+	assert.equal(xl["2,0"]!.secondary, "Top Left");
 	assert.equal(xl["3,0"]!.unavailable, true, "example-3cam has 2 views; view 3's key goes dim");
 
 	const changed = (a: Record<string, KeyFace>, b: Record<string, KeyFace>) =>
