@@ -1,104 +1,94 @@
-# Videohub CNTRL — Stream Deck plugin
+# Nexus — Stream Deck plugin (surface protocol v2)
 
-Routes a Blackmagic Videohub from a Stream Deck, replacing a Companion install
-for routing work.
-
-## How it fits together
+Routes any Nexus project from a Stream Deck. Moved here from Videohub CNTRL (v1, one
+router, hand-built crosspoint keys) and rebuilt around **slots**: generic keys that Nexus
+fills from the loaded project, so a new project gives working pages with no key setup.
 
 ```
-Videohub ──TCP 9990──▶ Videohub CNTRL.app ──TCP 9992 (loopback)──▶ Stream Deck plugin
+devices ──▶ Nexus (resolver + executor) ──TCP 9993 loopback, protocol v2──▶ this plugin
 ```
 
-The plugin never opens its own connection to the router. The app already owns
-that session, along with the port names, colors, icons and salvos the operator
-configured — so a key inherits all of it instead of being set up twice, and the
-router only ever has one writer.
-
-The consequence worth knowing: **the app must be running.** When it isn't, keys
-dim and show a slash rather than firing blind.
-
-## Setup
-
-1. In Videohub CNTRL: **Settings → Stream Deck & Surface Control → Enable
-   surface control**. Note the port (default `9992`).
-2. Build and install the plugin:
-
-   ```bash
-   cd streamdeck
-   npm install
-   npm run watch     # or: npm run build
-   ```
-
-   `npm run watch` installs it into Stream Deck and reloads on every change.
-   Requires the [Stream Deck CLI](https://docs.elgato.com/streamdeck/cli/intro)
-   (`npm install -g @elgato/cli`) and Stream Deck 6.6+.
-3. The plugin's actions appear under **Videohub CNTRL** in the actions list.
+The plugin never names a device port. A key asks for *a source, with a look, at a
+destination*; Nexus finds the path, sends it upstream-first and confirms it from readback.
+The contract is [`docs/topology/control-protocol-v2.md`](../docs/topology/control-protocol-v2.md).
 
 ## Actions
 
-### Route
+| Action | Shows | Press |
+|---|---|---|
+| **Destination** | A view's destination and what's on it now | Make that view active. With no view number set: step to the next view. |
+| **Source slot** | Source *n* of the active view, on the current page | Route it, with the deck's look, to the active view |
+| **Bank ◀ / ▶** | Page *n / total* | Previous / next page of source slots |
+| **Look** | Cam / Int LUT / Ext LUT | Next look the view offers |
+| **Favourite** | A saved route | Press: fire it. Hold 1 s: save the active view's current route. |
+| **Salvo** | One of the project's salvos | Fire it, all or nothing |
 
-One key, a list of steps. Each press runs the current step and advances to the
-next, wrapping around — the same model as a Companion multi-step button.
+Colours: **green** confirmed, green outline pending, **amber** drifted or broken,
+**red** refused or offline, **grey** protected (e.g. recording).
 
-- **One step, one crosspoint** — a plain routing key. Press to take.
-- **One step, several crosspoints** — one press moves several destinations at
-  once. Applied as a unit: if the app refuses any of them (locked destination,
-  offline router), none are sent.
-- **Several steps** — an A/B/C key. The badge in the corner shows `2/4`.
+**Stealing is a second press.** If every path is in use, the key turns amber and reads
+"Steal? N" (N destinations would lose their picture). Press again within 4 s to take it.
 
-The key lights up when the route is live on the router, and keeps up with
-changes made anywhere else — the app's own window, Blackmagic's software, a
-front panel. Feedback is evaluated across *every* step, so an A/B key lights for
-whichever variant is currently on air.
+Each deck keeps its own active view, page and look, so two decks can work two monitors.
 
-Labels and colors come from the ports as configured in the app; the per-step
-**Label** field overrides that.
+## Bundled profiles
 
-### Salvo
+Elgato's SDK can't build profiles at runtime, so the plugin ships two fixed layouts of
+slot actions, generated from [`profiles/layouts.json`](profiles/layouts.json):
 
-Fires a salvo stored in the app. The key holds only the salvo's identifier, not
-a copy of its crosspoints, so editing the salvo in the app updates every key
-bound to it. Lights when all of the salvo's crosspoints are live.
+- **Nexus MK.2** (15 keys): active destination, look, bank ◀ ▶, 2 favourites, 1 salvo,
+  8 source slots.
+- **Nexus XL** (32 keys): active destination, 4 view keys, look, bank ◀ ▶, 16 source
+  slots, 4 favourites, 4 salvos.
 
-Salvos are stored per router, so a key bound on one Videohub shows
-"Not on this router" when the app is connected to a different one.
+Slots per page is counted from the deck (highest source slot + 1), so you can move,
+add or remove source slots in Stream Deck and paging follows.
 
-## Migrating from Companion
+Regenerate after editing the layouts: `npm run profiles`.
 
-Companion's model maps over directly:
+> **Unverified on a real Stream Deck.** The `.streamDeckProfile` files are written in the
+> v1 export format (`<uuid>.sdProfile/manifest.json`, device models `20GBA9901` MK.2 and
+> `20GAT9901` XL). If Stream Deck won't install them, lay the keys out once by hand from
+> `layouts.json`, export the profile from Stream Deck, and drop it into
+> `com.nexus.surface.sdPlugin/profiles/` under the same name.
 
-| Companion | Here |
-| --- | --- |
-| A page pinned to one destination | A Stream Deck profile of Route keys sharing a destination |
-| Button with one `route` action | Route key, one step, one crosspoint |
-| Button with several `route` actions | Route key, one step, several crosspoints |
-| Multi-step button | Route key with several steps |
-| `input_bg` feedback | Automatic — no configuration |
-| Port labels and button colors | Imported once, see below |
+## Develop against the mock (no hardware)
 
-Port names and colors carry over with:
-
-```bash
-./script/import_companion_config.py my-config.companionconfig \
-    --router 172.20.114.84 --connection SmartcartRouter --write
-```
-
-Key layout is not imported — assign actions to keys in Stream Deck.
-
-## Protocol
-
-Newline-delimited JSON over loopback TCP. `src/protocol.ts` and the app's
-`VideohubCNTRL/Services/ControlProtocol.swift` are two halves of one contract
-and must change together; `PROTOCOL_VERSION` makes a mismatch fail loudly at
-connect rather than quietly at the crosspoint.
-
-## Development
+The mock serves a real project from `Topology/json` and plans every route with
+`Topology/topo.py`, the reference resolver, so refusals and steals are the engine's own.
 
 ```bash
-npm run typecheck   # tsc --noEmit
-npm run build       # rollup, writes the .sdPlugin/bin
-streamdeck dev      # enables the property inspector debugger on :23654
+cd streamdeck
+npm ci
+python3 mock/mock_server.py                          # hercules-rebuild on 127.0.0.1:9993
+python3 mock/mock_server.py --project example-3cam
 ```
 
-Plugin logs land in `com.videohubcntrl.control.sdPlugin/logs/`.
+At the mock's prompt, `help` lists the controls: switch project, start recording on a
+HyperDeck, fake drift, take a device offline, route by hand, `status`.
+
+```bash
+npm run typecheck
+npm test            # unit tests + end-to-end against the mock (needs ../Topology)
+npm run build       # rollup → com.nexus.surface.sdPlugin/bin
+npm run watch       # build, install into Stream Deck, restart on change (Stream Deck CLI)
+```
+
+`npm test` looks for the Topology folder at `../Topology`; set `NEXUS_TOPOLOGY` to point
+elsewhere. Without it the end-to-end tests are skipped and say so.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/protocol.ts` | v2 wire types. Moves with the spec. |
+| `src/bridge.ts` | The one connection to Nexus: reconnect, framing, acks. No SDK import. |
+| `src/model.ts`, `src/faces.ts` | Pure slot arithmetic and key faces. No SDK import; unit-tested. |
+| `src/surface.ts` | Per-deck state (view, page, look) and short-lived key marks. |
+| `src/actions/` | The six Stream Deck actions. |
+| `mock/` | Python mock v2 server and demo salvos. |
+| `tools/make_profiles.py` | Builds the bundled profiles. |
+| `test/` | `node:test` unit and end-to-end tests. |
+
+The plugin UUID is `com.nexus.surface`, different from v1's `com.videohubcntrl.control`,
+so both can be installed during the cut-over.

@@ -3,9 +3,8 @@
  *
  * Written by hand rather than pulling in sdpi-components because that library
  * is fetched from a CDN and this plugin has to configure cleanly on a set
- * network with no internet. It is also a poor fit here: the step editor is a
- * dynamic, nested list, not the flat field-per-setting layout the component
- * library is built around.
+ * network with no internet. It is also more than this plugin needs: every
+ * action has at most one setting.
  */
 (function () {
 	"use strict";
@@ -44,6 +43,10 @@
 		},
 		get globalSettings() {
 			return globalSettings;
+		},
+		/** UUID of the action this inspector is configuring. */
+		get action() {
+			return actionUUID;
 		},
 		onSettings(listener) {
 			listeners.settings.push(listener);
@@ -91,8 +94,7 @@
 			send({ event: inRegisterEvent, uuid: uuid });
 			send({ event: "getGlobalSettings", context: uuid });
 			emit("settings", settings);
-			// The plugin answers with the current router snapshot, which is
-			// what populates every port dropdown in this UI.
+			// The plugin answers with a summary of Nexus's current snapshot.
 			api.sendToPlugin({ request: "snapshot" });
 		};
 

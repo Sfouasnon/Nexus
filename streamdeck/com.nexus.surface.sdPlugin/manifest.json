@@ -1,0 +1,100 @@
+{
+	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+	"UUID": "com.nexus.surface",
+	"Name": "Nexus",
+	"Version": "0.2.0.0",
+	"Author": "Stephen Fouasnon",
+	"Description": "Route any Nexus project from a Stream Deck. Keys are generic slots that Nexus fills from the project's views and sources, so a new project needs no key setup.",
+	"Category": "Nexus",
+	"CategoryIcon": "imgs/plugin/category",
+	"Icon": "imgs/plugin/marketplace",
+	"CodePath": "bin/plugin.js",
+	"SDKVersion": 2,
+	"Software": {
+		"MinimumVersion": "6.6"
+	},
+	"OS": [
+		{
+			"Platform": "mac",
+			"MinimumVersion": "12"
+		},
+		{
+			"Platform": "windows",
+			"MinimumVersion": "10"
+		}
+	],
+	"Nodejs": {
+		"Version": "20",
+		"Debug": "enabled"
+	},
+	"Profiles": [
+		{
+			"Name": "profiles/Nexus MK.2",
+			"DeviceType": 0,
+			"Readonly": false,
+			"DontAutoSwitchWhenInstalled": false
+		},
+		{
+			"Name": "profiles/Nexus XL",
+			"DeviceType": 2,
+			"Readonly": false,
+			"DontAutoSwitchWhenInstalled": false
+		}
+	],
+	"Actions": [
+		{
+			"Name": "Destination",
+			"UUID": "com.nexus.surface.destination",
+			"Icon": "imgs/actions/destination/icon",
+			"Tooltip": "Shows a view's destination and its live source. Press to make that view active, or with no view set, to step to the next view.",
+			"PropertyInspectorPath": "ui/surface.html",
+			"Controllers": ["Keypad"],
+			"States": [{ "Image": "imgs/actions/destination/key", "ShowTitle": false }]
+		},
+		{
+			"Name": "Source slot",
+			"UUID": "com.nexus.surface.source",
+			"Icon": "imgs/actions/source/icon",
+			"Tooltip": "Filled by Nexus from the active view's sources. Press to route to the active view.",
+			"PropertyInspectorPath": "ui/surface.html",
+			"Controllers": ["Keypad"],
+			"States": [{ "Image": "imgs/actions/source/key", "ShowTitle": false }]
+		},
+		{
+			"Name": "Bank",
+			"UUID": "com.nexus.surface.bank",
+			"Icon": "imgs/actions/bank/icon",
+			"Tooltip": "Page the source slots on this deck.",
+			"PropertyInspectorPath": "ui/surface.html",
+			"Controllers": ["Keypad"],
+			"States": [{ "Image": "imgs/actions/bank/key", "ShowTitle": false }]
+		},
+		{
+			"Name": "Look",
+			"UUID": "com.nexus.surface.look",
+			"Icon": "imgs/actions/look/icon",
+			"Tooltip": "Step through the active view's looks: Cam, Int LUT, Ext LUT.",
+			"PropertyInspectorPath": "ui/surface.html",
+			"Controllers": ["Keypad"],
+			"States": [{ "Image": "imgs/actions/look/key", "ShowTitle": false }]
+		},
+		{
+			"Name": "Favourite",
+			"UUID": "com.nexus.surface.favorite",
+			"Icon": "imgs/actions/favorite/icon",
+			"Tooltip": "Press to fire a saved route. Hold for 1 s to save the active view's current route.",
+			"PropertyInspectorPath": "ui/surface.html",
+			"Controllers": ["Keypad"],
+			"States": [{ "Image": "imgs/actions/favorite/key", "ShowTitle": false }]
+		},
+		{
+			"Name": "Salvo",
+			"UUID": "com.nexus.surface.salvo",
+			"Icon": "imgs/actions/salvo/icon",
+			"Tooltip": "Fire one of the project's salvos.",
+			"PropertyInspectorPath": "ui/surface.html",
+			"Controllers": ["Keypad"],
+			"States": [{ "Image": "imgs/actions/salvo/key", "ShowTitle": false }]
+		}
+	]
+}
