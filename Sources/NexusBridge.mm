@@ -60,5 +60,19 @@
     ATEMState *state = self.controllers[session].latestState;
     return state.isDemo ? @"Demo" : state.isConnected ? @"Connected" : state.isConnecting ? @"Connecting" : @"Offline";
 }
+- (BOOL)isOnline:(NSUInteger)session {
+    ATEMState *state = self.controllers[session].latestState;
+    return state.isDemo || state.isConnected;
+}
+- (NSString *)switcherAddress:(NSUInteger)session { return self.controllers[session].currentAddress ?: @""; }
+- (NSInteger)auxCount:(NSUInteger)session { return (NSInteger)self.controllers[session].latestState.auxOutputs.count; }
+- (int64_t)auxSource:(NSUInteger)aux session:(NSUInteger)session {
+    for (ATEMAuxState *state in self.controllers[session].latestState.auxOutputs)
+        if (state.index == aux) return state.sourceID;
+    return -1;
+}
+- (void)setAux:(NSUInteger)aux source:(int64_t)source session:(NSUInteger)session {
+    [self.controllers[session] setAuxOutput:aux source:source];
+}
 - (void)shutdown { [(ColorWindowController *)self.panels[@"color"] shutdown]; for (ATEMController *controller in self.controllers) [controller disconnect]; }
 @end

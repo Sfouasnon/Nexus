@@ -10,5 +10,5 @@ arch="$(uname -m)"
 mkdir -p build
 rm -rf build/topology-actual
 xcrun swiftc -swift-version 5 -module-name TopologyTests -target "$arch-apple-macos14.0" \
-    Sources/Topology/*.swift Tests/Topology/*.swift -o build/topology-tests
+    Sources/Topology/*.swift Sources/Surface/*.swift Tests/Topology/*.swift -o build/topology-tests
 build/topology-tests Topology build/topology-actual

@@ -76,6 +76,9 @@ do {
     check(false, "resolver checks: \(error)")
 }
 
+// Executor and v2 surface engine on a fake clock (Tests/Topology/SurfaceTests.swift).
+runSurfaceTests(loader: loader, topoDir: topoDir, check: check)
+
 // Golden files.
 let scenarios = GoldenScenarios(loader: loader)
 var passed = 0
