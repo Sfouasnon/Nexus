@@ -1,0 +1,236 @@
+import Foundation
+
+// Port of topo.py's resolver: a cheapest-path search over (port, looks satisfied).
+//
+// - A resource already carrying the identical signal is shared at cost 0.
+// - A look nobody asked for is never added.
+// - Protected and pinned resources are forbidden, never just expensive.
+// - Stealing is allowed only when asked (second press), costs 50 per destination that
+//   loses its picture, and marks those destinations broken on commit.
+
+/// One step out of a port: the next port, the resource it occupies, the look it adds,
+/// and the device command that makes it.
+struct TopoHop {
+    var next: String
+    var resource: String?
+    var tag: String?
+    var command: DeviceCommand?
+}
+
+extension Topology {
+    /// Destinations that may not change right now.
+    func protectedDestinations(_ state: PlantSnapshot) -> Set<String> {
+        var out = Set<String>()
+        for (dest, meta) in destinations {
+            let p = meta.protect
+            if p == "always" || (p == "while_recording" && state.recording.contains(dest)) {
+                out.insert(dest)
+            }
+        }
+        return out
+    }
+
+    /// Wires leaving each output port, in declaration order.
+    var wiresBySource: [String: [TopoWire]] {
+        var out: [String: [TopoWire]] = [:]
+        for w in wires { out[w.src, default: []].append(w) }
+        return out
+    }
+
+    func neighbours(_ port: String, wiresFrom: [String: [TopoWire]]) -> [TopoHop] {
+        guard let info = portInfo(port) else { return [] }
+        let dev = info.device
+        if info.kind.isOutput {                                   // follow the cable
+            return (wiresFrom[port] ?? []).map { TopoHop(next: $0.dst) }
+        }
+        let num = info.number
+        if dev.spec.behaviour == "matrix" {
+            return (0..<(dev.spec.outputs ?? 0)).map { i in
+                let out = "\(dev.id).out\(i + 1)"
+                return TopoHop(next: out, resource: out,
+                               command: .videohubRoute(device: dev.id, output: i + 1, input: num))
+            }
+        }
+        if dev.spec.hasSelectors {                                // switcher: input -> any aux
+            return (0..<dev.spec.selectorCount).map { i in
+                let aux = "\(dev.id).aux\(i + 1)"
+                return TopoHop(next: aux, resource: aux,
+                               command: .atemAux(device: dev.id, aux: i + 1, sourceID: Int64(num)))
+            }
+        }
+        if dev.spec.behaviour == "transform" || dev.spec.behaviour == "passthru" {
+            let out = "\(dev.id).out\(num)"
+            return [TopoHop(next: out, resource: out, tag: dev.tag)]
+        }
+        return []
+    }
+
+    /// Plans `source` (+ `looks`, applied in order) to `destination`. Never mutates `state`.
+    func resolve(source: String, looks: [String] = [], destination dest: String,
+                 state: PlantSnapshot, allowSteal: Bool = false) -> RoutePlan {
+        guard let src = sources[source] else {
+            return .refused(.unknownSource, "unknown source \(source)")
+        }
+        guard let destMeta = destinations[dest] else {
+            return .refused(.unknownDestination, "unknown destination \(dest)")
+        }
+        let protected = protectedDestinations(state)
+        if protected.contains(dest) {
+            return .refused(.protectedDestination, "\(dest) is protected (\(destMeta.label))", blockers: [dest])
+        }
+        let wiresFrom = wiresBySource
+
+        func consumers(_ resource: String) -> [String] {
+            state.routes.entries.compactMap { e in
+                e.value.resources.contains(resource) && e.key != dest ? e.key : nil
+            }
+        }
+
+        struct Step {
+            var resource: String?
+            var command: DeviceCommand?
+            var done: Int
+            var steal: Bool
+        }
+        struct Key: Hashable { var port: String; var done: Int }
+
+        var heap = TopoHeap<(Key, [Step])>()
+        var seq = 0
+        let start = Key(port: src.port, done: 0)
+        heap.push(TopoHeap.Priority(cost: 0, seq: seq), (start, []))
+        var best: [Key: Int] = [start: 0]
+
+        while let item = heap.pop() {
+            let cost = item.0.cost
+            let (key, steps) = item.1
+            if key.port == dest && key.done == looks.count {
+                var plan = RoutePlan(ok: true, source: source, looks: looks, destination: dest)
+                for s in steps {
+                    guard let res = s.resource else { continue }
+                    plan.resources.append(res)
+                    if let cmd = s.command { plan.commands.append(cmd) }
+                    if s.steal {
+                        plan.steals[res] = consumers(res)
+                    } else if state.carries[res] == Signature(source, Array(looks.prefix(s.done))) && res != dest {
+                        plan.shared.append(res)
+                    }
+                }
+                return plan
+            }
+            for hop in neighbours(key.port, wiresFrom: wiresFrom) {
+                var ndone = key.done
+                if let tag = hop.tag {
+                    let want = key.done < looks.count ? looks[key.done] : nil
+                    if let want, tag == want || tag.split(separator: ":", maxSplits: 1).first.map(String.init) == want {
+                        ndone += 1
+                    } else {
+                        continue                                  // never add a look nobody asked for
+                    }
+                }
+                var step = 1
+                var steal = false
+                if let res = hop.resource, let pin = pinned[res], pin != source {
+                    continue                                      // pinned: fixed duty, never a hop
+                }
+                if let res = hop.resource, res != dest {
+                    let sig = Signature(source, Array(looks.prefix(ndone)))
+                    let current = state.carries[res]
+                    if current == sig {
+                        step = 0                                  // already carrying this exact signal
+                    } else if current != nil {
+                        let users = consumers(res)
+                        if !users.isEmpty {
+                            if users.contains(where: { protected.contains($0) }) || !allowSteal {
+                                continue                          // occupied by someone else
+                            }
+                            step = 50 * users.count
+                            steal = true
+                        }
+                    }
+                }
+                let nkey = Key(port: hop.next, done: ndone)
+                let ncost = cost + step
+                if ncost < best[nkey] ?? (1 << 30) {
+                    best[nkey] = ncost
+                    seq += 1
+                    heap.push(TopoHeap.Priority(cost: ncost, seq: seq),
+                              (nkey, steps + [Step(resource: hop.resource, command: hop.command, done: ndone, steal: steal)]))
+                }
+            }
+        }
+        return .refused(.noPath, "no free path (every route is blocked, occupied, or needs an empty insert)")
+    }
+}
+
+extension PlantSnapshot {
+    /// What the engine does AFTER every hop is confirmed by device readback.
+    mutating func commit(_ plan: RoutePlan, in topo: Topology) {
+        guard plan.ok else { return }
+        let dest = plan.destination
+        for (_, impacted) in plan.orderedSteals {
+            for d in impacted { routes[d]?.broken = true }
+        }
+        let old = routes[dest]
+        var done = 0
+        var sigByRes = OrderedMap<Signature>()
+        for res in plan.resources {
+            if let dev = topo.portInfo(res)?.device, dev.spec.behaviour == "transform", res.hasSuffix(".out1") {
+                done += 1
+            }
+            sigByRes[res] = Signature(plan.source, Array(plan.looks.prefix(done)))
+        }
+        for (res, sig) in sigByRes { carries[res] = sig }
+        clock += 1
+        routes[dest] = ActiveRoute(source: plan.source, looks: plan.looks, resources: plan.resources,
+                                   broken: false, lastUsed: clock)
+        if let old {                                              // release what only the old route used
+            for res in old.resources where !plan.resources.contains(res) {
+                let stillUsed = routes.entries.contains { $0.key != dest && $0.value.resources.contains(res) }
+                if !stillUsed { carries.removeValue(forKey: res) }
+            }
+        }
+    }
+}
+
+/// Binary min-heap ordered by (cost, seq), like topo.py's heapq entries.
+struct TopoHeap<Element> {
+    struct Priority: Comparable {
+        var cost: Int
+        var seq: Int
+        static func < (a: Priority, b: Priority) -> Bool {
+            a.cost != b.cost ? a.cost < b.cost : a.seq < b.seq
+        }
+    }
+
+    private var items: [(Priority, Element)] = []
+
+    var isEmpty: Bool { items.isEmpty }
+
+    mutating func push(_ p: Priority, _ e: Element) {
+        items.append((p, e))
+        var i = items.count - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            guard items[i].0 < items[parent].0 else { break }
+            items.swapAt(i, parent)
+            i = parent
+        }
+    }
+
+    mutating func pop() -> (Priority, Element)? {
+        guard !items.isEmpty else { return nil }
+        items.swapAt(0, items.count - 1)
+        let top = items.removeLast()
+        var i = 0
+        while true {
+            let l = 2 * i + 1, r = l + 1
+            var m = i
+            if l < items.count && items[l].0 < items[m].0 { m = l }
+            if r < items.count && items[r].0 < items[m].0 { m = r }
+            if m == i { break }
+            items.swapAt(i, m)
+            i = m
+        }
+        return top
+    }
+}

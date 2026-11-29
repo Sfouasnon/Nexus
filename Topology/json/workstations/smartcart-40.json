@@ -1,245 +1,36 @@
 {
-  "destinations": {
-    "vh.out1": {
-      "kind": "monitor",
-      "label": "Top Left"
-    },
-    "vh.out10": {
-      "kind": "patch",
-      "label": "A 4K"
-    },
-    "vh.out11": {
-      "kind": "patch",
-      "label": "B 4K"
-    },
-    "vh.out12": {
-      "kind": "patch",
-      "label": "C 4K"
-    },
-    "vh.out13": {
-      "kind": "patch",
-      "label": "A 4K 2"
-    },
-    "vh.out14": {
-      "kind": "patch",
-      "label": "B 4K 2"
-    },
-    "vh.out15": {
-      "kind": "patch",
-      "label": "C 4K 2"
-    },
-    "vh.out16": {
-      "kind": "patch",
-      "label": "A Dirty"
-    },
-    "vh.out17": {
-      "kind": "patch",
-      "label": "B Dirty"
-    },
-    "vh.out18": {
-      "kind": "patch",
-      "label": "C Dirty"
-    },
-    "vh.out19": {
-      "kind": "patch",
-      "label": "A 1080"
-    },
-    "vh.out2": {
-      "kind": "monitor",
-      "label": "Top Right"
-    },
-    "vh.out20": {
-      "kind": "patch",
-      "label": "B 1080"
-    },
-    "vh.out21": {
-      "kind": "patch",
-      "label": "C 1080"
-    },
-    "vh.out3": {
-      "kind": "monitor",
-      "label": "TV Logic 1",
-      "scopes": true
-    },
-    "vh.out4": {
-      "kind": "monitor",
-      "label": "TV Logic 2",
-      "scopes": true
-    },
-    "vh.out5": {
-      "kind": "monitor",
-      "label": "TV Logic 3",
-      "scopes": true
-    },
-    "vh.out6": {
-      "kind": "monitor",
-      "label": "Bottom Left Eizo"
-    },
-    "vh.out7": {
-      "kind": "monitor",
-      "label": "Bottom Right Eizo"
-    },
-    "vh.out8": {
-      "kind": "monitor",
-      "label": "Addl 1",
-      "patch": true
-    },
-    "vh.out9": {
-      "kind": "monitor",
-      "label": "Addl 2",
-      "patch": true
-    }
-  },
+  "workstation": "smartcart-40",
   "devices": {
-    "decim_a": {
-      "label": "Decimator A",
-      "model": "decimator.md-hx"
-    },
-    "decim_b": {
-      "label": "Decimator B",
-      "model": "decimator.md-hx"
-    },
-    "decim_c": {
-      "label": "Decimator C",
-      "model": "decimator.md-hx"
+    "vh": {
+      "model": "bmd.videohub.40x40.12g",
+      "label": "Smart Videohub 40x40"
     },
     "lutbox_a": {
-      "label": "Cart LUT box A",
+      "model": "lut.box",
       "look": "cart",
-      "model": "lut.box"
+      "label": "Cart LUT box A"
     },
     "lutbox_b": {
-      "label": "Cart LUT box B",
+      "model": "lut.box",
       "look": "cart",
-      "model": "lut.box"
+      "label": "Cart LUT box B"
     },
     "lutbox_c": {
-      "label": "Cart LUT box C",
+      "model": "lut.box",
       "look": "cart",
-      "model": "lut.box"
+      "label": "Cart LUT box C"
     },
-    "vh": {
-      "label": "Smart Videohub 40x40",
-      "model": "bmd.videohub.40x40.12g"
-    }
-  },
-  "inputs": {
-    "vh.in1": {
-      "ingress": "5OC",
-      "label": "A 5OC",
-      "res": "2160p",
-      "slot": "cam.A"
+    "decim_a": {
+      "model": "decimator.md-hx",
+      "label": "Decimator A"
     },
-    "vh.in16": {
-      "label": "Demo",
-      "note": "laptop HDMI->SDI",
-      "res": "2160p",
-      "slot": "demo"
+    "decim_b": {
+      "model": "decimator.md-hx",
+      "label": "Decimator B"
     },
-    "vh.in17": {
-      "label": "A Dirty",
-      "note": "from DIT or VTR",
-      "res": "1080p",
-      "slot": "dirty.A"
-    },
-    "vh.in18": {
-      "label": "B Dirty",
-      "res": "1080p",
-      "slot": "dirty.B"
-    },
-    "vh.in19": {
-      "label": "C Dirty",
-      "res": "1080p",
-      "slot": "dirty.C"
-    },
-    "vh.in2": {
-      "ingress": "5OC",
-      "label": "B 5OC",
-      "res": "2160p",
-      "slot": "cam.B"
-    },
-    "vh.in20": {
-      "label": "Op Multiview",
-      "res": "2160p",
-      "slot": "machine.op_multiview"
-    },
-    "vh.in21": {
-      "label": "Quad View",
-      "res": "2160p",
-      "slot": "machine.quad"
-    },
-    "vh.in22": {
-      "label": "Simul Helios",
-      "res": "1080p",
-      "slot": "machine.helios"
-    },
-    "vh.in23": {
-      "label": "Simul UE",
-      "res": "1080p",
-      "slot": "machine.ue"
-    },
-    "vh.in24": {
-      "label": "Ref Stills",
-      "res": "1080p",
-      "slot": "dit.stills"
-    },
-    "vh.in3": {
-      "ingress": "5OC",
-      "label": "C 5OC",
-      "res": "2160p",
-      "slot": "cam.C"
-    },
-    "vh.in4": {
-      "ingress": "7OC",
-      "label": "A 7OC",
-      "res": "2160p",
-      "slot": "cam.A"
-    },
-    "vh.in5": {
-      "ingress": "7OC",
-      "label": "B 7OC",
-      "res": "2160p",
-      "slot": "cam.B"
-    },
-    "vh.in6": {
-      "ingress": "7OC",
-      "label": "C 7OC",
-      "res": "2160p",
-      "slot": "cam.C"
-    }
-  },
-  "inserts": {
-    "ext_lut_a": {
-      "label": "A Ext LUT",
-      "return": "vh.in10",
-      "send": "vh.out25",
-      "transform": "lut"
-    },
-    "ext_lut_b": {
-      "label": "B Ext LUT",
-      "return": "vh.in11",
-      "send": "vh.out26",
-      "transform": "lut"
-    },
-    "ext_lut_c": {
-      "label": "C Ext LUT",
-      "return": "vh.in12",
-      "send": "vh.out27",
-      "transform": "lut"
-    }
-  },
-  "look_modes": {
-    "cam_lut": {
-      "label": "LUT from Cam",
-      "route": "cam.{role} -> decim_{role}"
-    },
-    "ext_lut": {
-      "label": "External LUT",
-      "route": "cam.{role} -> ext_lut_{role} -> decim_{role}"
-    },
-    "int_lut": {
-      "label": "Internal LUT",
-      "route": "cam.{role} -> lutbox_{role} -> decim_{role}"
+    "decim_c": {
+      "model": "decimator.md-hx",
+      "label": "Decimator C"
     }
   },
   "wires": [
@@ -292,5 +83,214 @@
       "to": "vh.in15"
     }
   ],
-  "workstation": "smartcart-40"
+  "inserts": {
+    "ext_lut_a": {
+      "send": "vh.out25",
+      "return": "vh.in10",
+      "transform": "lut",
+      "label": "A Ext LUT"
+    },
+    "ext_lut_b": {
+      "send": "vh.out26",
+      "return": "vh.in11",
+      "transform": "lut",
+      "label": "B Ext LUT"
+    },
+    "ext_lut_c": {
+      "send": "vh.out27",
+      "return": "vh.in12",
+      "transform": "lut",
+      "label": "C Ext LUT"
+    }
+  },
+  "inputs": {
+    "vh.in1": {
+      "label": "A 5OC",
+      "slot": "cam.A",
+      "ingress": "5OC",
+      "res": "2160p"
+    },
+    "vh.in2": {
+      "label": "B 5OC",
+      "slot": "cam.B",
+      "ingress": "5OC",
+      "res": "2160p"
+    },
+    "vh.in3": {
+      "label": "C 5OC",
+      "slot": "cam.C",
+      "ingress": "5OC",
+      "res": "2160p"
+    },
+    "vh.in4": {
+      "label": "A 7OC",
+      "slot": "cam.A",
+      "ingress": "7OC",
+      "res": "2160p"
+    },
+    "vh.in5": {
+      "label": "B 7OC",
+      "slot": "cam.B",
+      "ingress": "7OC",
+      "res": "2160p"
+    },
+    "vh.in6": {
+      "label": "C 7OC",
+      "slot": "cam.C",
+      "ingress": "7OC",
+      "res": "2160p"
+    },
+    "vh.in16": {
+      "label": "Demo",
+      "slot": "demo",
+      "res": "2160p",
+      "note": "laptop HDMI->SDI"
+    },
+    "vh.in17": {
+      "label": "A Dirty",
+      "slot": "dirty.A",
+      "res": "1080p",
+      "note": "from DIT or VTR"
+    },
+    "vh.in18": {
+      "label": "B Dirty",
+      "slot": "dirty.B",
+      "res": "1080p"
+    },
+    "vh.in19": {
+      "label": "C Dirty",
+      "slot": "dirty.C",
+      "res": "1080p"
+    },
+    "vh.in20": {
+      "label": "Op Multiview",
+      "slot": "machine.op_multiview",
+      "res": "2160p"
+    },
+    "vh.in21": {
+      "label": "Quad View",
+      "slot": "machine.quad",
+      "res": "2160p"
+    },
+    "vh.in22": {
+      "label": "Simul Helios",
+      "slot": "machine.helios",
+      "res": "1080p"
+    },
+    "vh.in23": {
+      "label": "Simul UE",
+      "slot": "machine.ue",
+      "res": "1080p"
+    },
+    "vh.in24": {
+      "label": "Ref Stills",
+      "slot": "dit.stills",
+      "res": "1080p"
+    }
+  },
+  "destinations": {
+    "vh.out1": {
+      "label": "Top Left",
+      "kind": "monitor"
+    },
+    "vh.out2": {
+      "label": "Top Right",
+      "kind": "monitor"
+    },
+    "vh.out3": {
+      "label": "TV Logic 1",
+      "kind": "monitor",
+      "scopes": true
+    },
+    "vh.out4": {
+      "label": "TV Logic 2",
+      "kind": "monitor",
+      "scopes": true
+    },
+    "vh.out5": {
+      "label": "TV Logic 3",
+      "kind": "monitor",
+      "scopes": true
+    },
+    "vh.out6": {
+      "label": "Bottom Left Eizo",
+      "kind": "monitor"
+    },
+    "vh.out7": {
+      "label": "Bottom Right Eizo",
+      "kind": "monitor"
+    },
+    "vh.out8": {
+      "label": "Addl 1",
+      "kind": "monitor",
+      "patch": true
+    },
+    "vh.out9": {
+      "label": "Addl 2",
+      "kind": "monitor",
+      "patch": true
+    },
+    "vh.out10": {
+      "label": "A 4K",
+      "kind": "patch"
+    },
+    "vh.out11": {
+      "label": "B 4K",
+      "kind": "patch"
+    },
+    "vh.out12": {
+      "label": "C 4K",
+      "kind": "patch"
+    },
+    "vh.out13": {
+      "label": "A 4K 2",
+      "kind": "patch"
+    },
+    "vh.out14": {
+      "label": "B 4K 2",
+      "kind": "patch"
+    },
+    "vh.out15": {
+      "label": "C 4K 2",
+      "kind": "patch"
+    },
+    "vh.out16": {
+      "label": "A Dirty",
+      "kind": "patch"
+    },
+    "vh.out17": {
+      "label": "B Dirty",
+      "kind": "patch"
+    },
+    "vh.out18": {
+      "label": "C Dirty",
+      "kind": "patch"
+    },
+    "vh.out19": {
+      "label": "A 1080",
+      "kind": "patch"
+    },
+    "vh.out20": {
+      "label": "B 1080",
+      "kind": "patch"
+    },
+    "vh.out21": {
+      "label": "C 1080",
+      "kind": "patch"
+    }
+  },
+  "look_modes": {
+    "cam_lut": {
+      "label": "LUT from Cam",
+      "route": "cam.{role} -> decim_{role}"
+    },
+    "int_lut": {
+      "label": "Internal LUT",
+      "route": "cam.{role} -> lutbox_{role} -> decim_{role}"
+    },
+    "ext_lut": {
+      "label": "External LUT",
+      "route": "cam.{role} -> ext_lut_{role} -> decim_{role}"
+    }
+  }
 }

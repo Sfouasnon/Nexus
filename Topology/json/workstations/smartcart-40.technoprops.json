@@ -1,76 +1,31 @@
 {
-  "destinations": {
-    "vh.out31": {
-      "kind": "send",
-      "label": "SimulOut Helios"
-    },
-    "vh.out32": {
-      "kind": "send",
-      "label": "SimulOut Unreal"
-    },
-    "vh.out33": {
-      "kind": "patch",
-      "label": "Witcam1"
-    },
-    "vh.out34": {
-      "kind": "patch",
-      "label": "Witcam2"
-    },
-    "vh.out35": {
-      "kind": "patch",
-      "label": "Witcam3"
-    },
-    "vh.out36": {
-      "kind": "patch",
-      "label": "Witcam4"
-    },
-    "vh.out37": {
-      "kind": "send",
-      "label": "Send 1 - Clean A",
-      "to": "machine_room"
-    },
-    "vh.out38": {
-      "kind": "send",
-      "label": "Send 2 - Clean B",
-      "to": "machine_room"
-    },
-    "vh.out39": {
-      "kind": "send",
-      "label": "Send 3 - Dirty A",
-      "to": "machine_room"
-    },
-    "vh.out40": {
-      "kind": "send",
-      "label": "Send 4 - Dirty B",
-      "to": "machine_room"
-    }
-  },
+  "workstation": "smartcart-40.technoprops",
   "extends": "smartcart-40",
   "inputs": {
     "vh.in25": {
       "label": "Witcam 1",
-      "res": "1080p",
-      "slot": "witcam.1"
+      "slot": "witcam.1",
+      "res": "1080p"
     },
     "vh.in26": {
       "label": "Witcam 2",
-      "res": "1080p",
-      "slot": "witcam.2"
+      "slot": "witcam.2",
+      "res": "1080p"
     },
     "vh.in27": {
       "label": "Witcam 3",
-      "res": "1080p",
-      "slot": "witcam.3"
+      "slot": "witcam.3",
+      "res": "1080p"
     },
     "vh.in28": {
       "label": "Witcam 4",
-      "res": "1080p",
-      "slot": "witcam.4"
+      "slot": "witcam.4",
+      "res": "1080p"
     },
     "vh.in29": {
       "label": "Witcam Multi",
-      "res": "1080p",
-      "slot": "witcam.multi"
+      "slot": "witcam.multi",
+      "res": "1080p"
     }
   },
   "uncabled_inputs": [
@@ -86,5 +41,50 @@
     39,
     40
   ],
-  "workstation": "smartcart-40.technoprops"
+  "destinations": {
+    "vh.out31": {
+      "label": "SimulOut Helios",
+      "kind": "send"
+    },
+    "vh.out32": {
+      "label": "SimulOut Unreal",
+      "kind": "send"
+    },
+    "vh.out33": {
+      "label": "Witcam1",
+      "kind": "patch"
+    },
+    "vh.out34": {
+      "label": "Witcam2",
+      "kind": "patch"
+    },
+    "vh.out35": {
+      "label": "Witcam3",
+      "kind": "patch"
+    },
+    "vh.out36": {
+      "label": "Witcam4",
+      "kind": "patch"
+    },
+    "vh.out37": {
+      "label": "Send 1 - Clean A",
+      "kind": "send",
+      "to": "machine_room"
+    },
+    "vh.out38": {
+      "label": "Send 2 - Clean B",
+      "kind": "send",
+      "to": "machine_room"
+    },
+    "vh.out39": {
+      "label": "Send 3 - Dirty A",
+      "kind": "send",
+      "to": "machine_room"
+    },
+    "vh.out40": {
+      "label": "Send 4 - Dirty B",
+      "kind": "send",
+      "to": "machine_room"
+    }
+  }
 }

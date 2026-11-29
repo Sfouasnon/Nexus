@@ -1,47 +1,49 @@
 {
+  "schema": "nexus-topology/0.1",
   "models": {
-    "bmd.atem.constellation.8k.uhd": {
-      "composites": {
-        "count": 4,
-        "prefix": "mv",
-        "windows": 16
-      },
-      "driver": "atem",
+    "bmd.videohub.40x40.12g": {
+      "vendor": "Blackmagic Design",
+      "driver": "videohub",
+      "behaviour": "matrix",
       "inputs": 40,
-      "notes": "Processor, not a patch cable -- aux carries switcher audio, input is re-synced.",
-      "selectors": {
-        "count": 24,
-        "prefix": "aux"
-      },
-      "vendor": "Blackmagic Design"
-    },
-    "bmd.hyperdeck.extreme.8k": {
-      "behaviour": "sink",
-      "driver": "hyperdeck",
-      "inputs": 1,
-      "protect_when": "recording",
-      "vendor": "Blackmagic Design"
+      "outputs": 40,
+      "locks": "per_ip"
     },
     "bmd.videohub.20x20.12g": {
-      "behaviour": "matrix",
+      "vendor": "Blackmagic Design",
       "driver": "videohub",
+      "behaviour": "matrix",
       "inputs": 20,
-      "locks": "per_ip",
       "outputs": 20,
-      "vendor": "Blackmagic Design"
+      "locks": "per_ip"
     },
-    "bmd.videohub.40x40.12g": {
-      "behaviour": "matrix",
-      "driver": "videohub",
+    "bmd.atem.constellation.8k.uhd": {
+      "vendor": "Blackmagic Design",
+      "driver": "atem",
       "inputs": 40,
-      "locks": "per_ip",
-      "outputs": 40,
-      "vendor": "Blackmagic Design"
+      "selectors": {
+        "prefix": "aux",
+        "count": 24
+      },
+      "composites": {
+        "prefix": "mv",
+        "count": 4,
+        "windows": 16
+      },
+      "notes": "Processor, not a patch cable -- aux carries switcher audio, input is re-synced."
     },
-    "decimator.md-hx": {
-      "behaviour": "transform",
-      "pairs": 1,
-      "transform": "downconvert_1080"
+    "bmd.hyperdeck.extreme.8k": {
+      "vendor": "Blackmagic Design",
+      "driver": "hyperdeck",
+      "behaviour": "sink",
+      "inputs": 1,
+      "protect_when": "recording"
+    },
+    "red.komodo-x": {
+      "vendor": "RED",
+      "driver": "rcp2",
+      "behaviour": "source",
+      "outputs": 1
     },
     "generic.witcam": {
       "behaviour": "source",
@@ -49,8 +51,17 @@
     },
     "lut.box": {
       "behaviour": "transform",
-      "pairs": 1,
-      "transform": "lut"
+      "transform": "lut",
+      "pairs": 1
+    },
+    "decimator.md-hx": {
+      "behaviour": "transform",
+      "transform": "downconvert_1080",
+      "pairs": 1
+    },
+    "sdi.da.1x4": {
+      "behaviour": "passthru",
+      "fanout": 4
     },
     "monitor": {
       "behaviour": "sink",
@@ -59,17 +70,6 @@
     "patch.point": {
       "behaviour": "passthru",
       "pairs": 1
-    },
-    "red.komodo-x": {
-      "behaviour": "source",
-      "driver": "rcp2",
-      "outputs": 1,
-      "vendor": "RED"
-    },
-    "sdi.da.1x4": {
-      "behaviour": "passthru",
-      "fanout": 4
     }
-  },
-  "schema": "nexus-topology/0.1"
+  }
 }

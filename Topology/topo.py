@@ -492,7 +492,10 @@ def run_load_test(path: Path):
 
 
 def export_json(out_dir: Path):
-    """Mirror every YAML file as JSON, same structure, for the Swift loader (no YAML lib in Nexus)."""
+    """Mirror every YAML file as JSON, same structure, for the Swift loader (no YAML lib in Nexus).
+
+    Keys stay in YAML order: the resolver's tie-breaks and the validator's message order
+    follow declaration order, and the Swift loader reads keys in file order."""
     import json
     count = 0
     for src in sorted(ROOT.rglob("*.yaml")):
@@ -501,7 +504,7 @@ def export_json(out_dir: Path):
         rel = src.relative_to(ROOT).with_suffix(".json")
         dst = out_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(json.dumps(load_yaml(src), indent=2, sort_keys=True) + "\n")
+        dst.write_text(json.dumps(load_yaml(src), indent=2, ensure_ascii=False) + "\n")
         count += 1
     print(f"wrote {count} JSON files to {out_dir}")
 
