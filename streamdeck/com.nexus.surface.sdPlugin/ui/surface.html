@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<link rel="stylesheet" href="pi.css" />
+		<script src="sd-pi.js"></script>
+	</head>
+	<body>
+		<div class="status" id="status"><span class="dot"></span><span id="status-text">Connecting…</span></div>
+
+		<h2 id="heading">Nexus</h2>
+
+		<div class="row" id="slot-row" hidden>
+			<label class="field" for="slot" id="slot-label">Slot</label>
+			<input type="number" id="slot" min="1" step="1" />
+		</div>
+
+		<div class="row" id="direction-row" hidden>
+			<label class="field" for="direction">Direction</label>
+			<select id="direction">
+				<option value="-1">Previous page</option>
+				<option value="1">Next page</option>
+			</select>
+		</div>
+
+		<p class="hint" id="hint"></p>
+
+		<h2>Connection</h2>
+		<div class="row">
+			<label class="field" for="port">Nexus port</label>
+			<input type="number" id="port" min="1" max="65535" />
+		</div>
+		<p class="hint">Shared by every key. Nexus serves surface protocol v2 on 9993 by default.</p>
+
+		<script>
+			(function () {
+				const DEFAULT_PORT = 9993;
+				// Settings stay 0-based (what the profiles and protocol use); the field shows 1-based.
+				const KINDS = {
+					"com.nexus.surface.destination": {
+						heading: "Destination",
+						slot: "View",
+						optional: true,
+						hint: "Leave View empty for the deck's active view: pressing steps to the next view. With a number, the key shows that view and pressing makes it active."
+					},
+					"com.nexus.surface.source": {
+						heading: "Source slot",
+						slot: "Slot",
+						hint: "Nexus fills this key from the active view's sources, paged by the Bank keys. Pressing routes it to the active view. If the route would take a picture from another monitor, the key turns amber: press again within 4 s to steal."
+					},
+					"com.nexus.surface.bank": { heading: "Bank", direction: true, hint: "Pages the source slots on this deck." },
+					"com.nexus.surface.look": {
+						heading: "Look",
+						hint: "Steps through the active view's looks (Cam, Int LUT, Ext LUT). Applies to the next source you press."
+					},
+					"com.nexus.surface.favorite": {
+						heading: "Favourite",
+						slot: "Favourite",
+						hint: "Press to fire. Hold for 1 s to save whatever is on the active view right now. Favourites are kept per project in Nexus."
+					},
+					"com.nexus.surface.salvo": {
+						heading: "Salvo",
+						slot: "Salvo",
+						hint: "Fires the project's salvo with this number. Salvos are defined in Nexus, per project."
+					}
+				};
+
+				let settings = {};
+				let summary = null;
+				// The action UUID arrives with the socket handshake, after this script runs.
+				function currentKind() {
+					return KINDS[window.sdpi.action] || { heading: "Nexus" };
+				}
+
+				const $ = (id) => document.getElementById(id);
+
+				function slotName(index) {
+					if (!summary || index === null) return null;
+					const list =
+						window.sdpi.action === "com.nexus.surface.destination"
+							? summary.views
+							: window.sdpi.action === "com.nexus.surface.salvo"
+								? summary.salvos
+								: window.sdpi.action === "com.nexus.surface.favorite"
+									? summary.favorites
+									: null;
+					return list ? list[index] || null : null;
+				}
+
+				function render() {
+					const kind = currentKind();
+					const connected = summary && summary.connected;
+					$("status").className = "status " + (connected ? "online" : "offline");
+					$("status-text").textContent = connected
+						? summary.project
+							? summary.project
+							: "Connected to Nexus"
+						: "Nexus is not running";
+
+					$("heading").textContent = kind.heading;
+					$("slot-row").hidden = !kind.slot;
+					$("direction-row").hidden = !kind.direction;
+					if (kind.slot) {
+						$("slot-label").textContent = kind.slot;
+						if (document.activeElement !== $("slot")) {
+							$("slot").value = Number.isInteger(settings.slot) ? settings.slot + 1 : "";
+						}
+						$("slot").placeholder = kind.optional ? "Active view" : "1";
+					}
+					if (kind.direction) {
+						$("direction").value = (settings.direction || 1) < 0 ? "-1" : "1";
+					}
+					const index = Number.isInteger(settings.slot) ? settings.slot : null;
+					const name = slotName(index);
+					$("hint").textContent = (kind.hint || "") + (name ? " Now: " + name + "." : "");
+
+					if (document.activeElement !== $("port")) {
+						$("port").value = window.sdpi.globalSettings.port || DEFAULT_PORT;
+					}
+				}
+
+				function commit(next) {
+					settings = Object.assign({}, settings, next);
+					if (settings.slot === null) delete settings.slot;
+					window.sdpi.setSettings(settings);
+					render();
+				}
+
+				$("slot").addEventListener("input", function () {
+					const value = Number($("slot").value);
+					commit({ slot: $("slot").value === "" ? null : Number.isInteger(value) && value >= 1 ? value - 1 : settings.slot });
+				});
+				$("direction").addEventListener("change", function () {
+					commit({ direction: Number($("direction").value) });
+				});
+				$("port").addEventListener("change", function () {
+					const port = Number($("port").value);
+					if (Number.isInteger(port) && port > 0 && port < 65536) {
+						window.sdpi.setGlobalSettings(Object.assign({}, window.sdpi.globalSettings, { port: port }));
+					}
+				});
+
+				window.sdpi.onSettings(function (value) {
+					settings = value || {};
+					render();
+				});
+				window.sdpi.onGlobalSettings(render);
+				window.sdpi.onPluginMessage(function (message) {
+					if (message.event === "summary") {
+						summary = message;
+						render();
+					}
+				});
+				render();
+			})();
+		</script>
+	</body>
+</html>
