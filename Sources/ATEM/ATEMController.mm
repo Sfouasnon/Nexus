@@ -4310,7 +4310,7 @@ NSString *ATEMLabelValidationError(NSString *longName, NSString *shortName)
             note.detail = [NSString stringWithFormat:@"Written for %@ but applied to %@.", setup.address, self->_targetAddressLocked];
         }
         [self runSetupVideoModeLocked:run];
-    }];
+    });
 }
 
 - (BOOL)setupRunInterruptedLocked:(ATEMSetupRun *)run
