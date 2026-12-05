@@ -57,4 +57,12 @@ protection is advisory, and Videohub locks can't tell the two apart on one Mac (
 - `Tools/test-topology.sh`: golden files plus executor/engine checks on a fake clock.
 - `python3 Tools/surface-smoke.py`: launches `build/Nexus.app --demo --surface-v2 example-3cam`
   on port 9994 and drives it over the protocol. Demo only; it touches no device.
-- Queue both through Quad, after `Tools/build.sh`.
+- `python3 Tools/surface-mock-smoke.py`: the real app (not demo) with one Videohub tab pointed
+  at Videohub CNTRL's mock router on 127.0.0.1:10990, driven over protocol v2. Covers confirm
+  from the router's report, re-send, drift, a locked output, an ACK with no report (500 ms
+  timeout), and the router going away. Launch arguments only; your saved tabs aren't used.
+  Port 9990 on this Mac is held by Blackmagic's own Videohub server, hence `videohub.port`.
+- Queue them through Quad, after `Tools/build.sh`.
+
+Known from the mock run: after a hop times out, RouterStore keeps its own 6 s pending-route
+guard, so that router refuses new routes ("A route is already pending") for up to 6 s.

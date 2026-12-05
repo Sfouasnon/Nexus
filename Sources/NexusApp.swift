@@ -50,8 +50,12 @@ final class RouterSession: Identifiable {
         name = defaults.string(forKey: "name") ?? "Videohub \(number)"
         // First use waits for an explicit Connect; persisted reconnect preferences are honored.
         defaults.register(defaults: ["videohub.reconnectAutomatically": false, "control.port": 5399 + number])
+        // `videohub.port` (default 9990) lets a test point a tab at a mock router on another
+        // port; Blackmagic's own Videohub server can hold 9990 on this Mac.
+        let port = defaults.integer(forKey: "videohub.port")
         store = RouterStore(defaults: defaults, customizationStore: customizations,
-                            salvoStore: salvos, demoPortCount: demo ? 16 : nil)
+                            salvoStore: salvos, demoPortCount: demo ? 16 : nil,
+                            connectionPort: (1...65535).contains(port) ? UInt16(port) : 9990)
         bridge = ControlBridge(store: store, defaults: defaults)
         store.start()
         if !demo { bridge.start() }
