@@ -1,5 +1,13 @@
 #import <Foundation/Foundation.h>
 
+/// Nexus compiles these sources with -DATEM_CNTRL_EMBEDDED=1. Embedded, the panels leave the
+/// host window's title alone, the console shows "SWITCHER" without the ATEM CNTRL logo, and
+/// only session 0 auto-connects (each Nexus tab owns one switcher). The files stay
+/// byte-identical between the two repos.
+#ifndef ATEM_CNTRL_EMBEDDED
+#define ATEM_CNTRL_EMBEDDED 0
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, ATEMTransitionStyle) {
@@ -32,6 +40,11 @@ typedef NS_OPTIONS(uint32_t, ATEMMultiviewLayout) {
 FOUNDATION_EXPORT NSNotificationName const ATEMAudioStateDidChangeNotification;
 FOUNDATION_EXPORT NSNotificationName const ATEMHyperDeckStateDidChangeNotification;
 FOUNDATION_EXPORT NSNotificationName const ATEMStateDidChangeNotification;
+/// Posted on the main thread when the switcher refuses a command or a command cannot be
+/// applied. userInfo carries ATEMCommandOperationKey and ATEMCommandMessageKey.
+FOUNDATION_EXPORT NSNotificationName const ATEMCommandDidFailNotification;
+FOUNDATION_EXPORT NSString *const ATEMCommandOperationKey;
+FOUNDATION_EXPORT NSString *const ATEMCommandMessageKey;
 
 typedef NS_ENUM(NSUInteger, ATEMAudioMixOption) {
     ATEMAudioMixOptionOff = 0x00000001,
@@ -114,7 +127,10 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 @end
 
 @interface ATEMAuxState : NSObject
+/// Position in the switcher's aux list (0-based). Prefer outputID for automation.
 @property(nonatomic, readonly) NSUInteger index;
+/// The aux's own SDK input ID (8001 for Aux 1 on current models).
+@property(nonatomic, readonly) int64_t outputID;
 @property(nonatomic, copy, readonly) NSString *name;
 @property(nonatomic, readonly) int64_t sourceID;
 @property(nonatomic, readonly) uint32_t inputAvailabilityMask;
@@ -222,6 +238,12 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 @interface ATEMState : NSObject
 @property(nonatomic, readonly, getter=isConnected) BOOL connected;
 @property(nonatomic, readonly, getter=isConnecting) BOOL connecting;
+/// The link dropped (or a connect failed) and the controller will retry the same address.
+@property(nonatomic, readonly, getter=isReconnecting) BOOL reconnecting;
+/// How many M/E blocks the switcher has, and which one Program/Preview, transitions
+/// and upstream keys in this snapshot (and the switching commands) address.
+@property(nonatomic, readonly) NSUInteger mixEffectCount;
+@property(nonatomic, readonly) NSUInteger activeMixEffectIndex;
 @property(nonatomic, readonly, getter=isDemo) BOOL demo;
 @property(nonatomic, copy, readonly) NSString *productName;
 @property(nonatomic, copy, readonly) NSString *statusMessage;
@@ -254,6 +276,76 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 @property(nonatomic, copy, readonly) NSArray<ATEMVideoModeOption *> *supportedVideoModes;
 @end
 
+/// One ATEM's share of a project: video standard, endpoint labels, multiview layout and
+/// windows, and aux routes. Parsed from an "atem-setup/1" JSON document; Nexus writes one
+/// per ATEM from its project, and ATEM CNTRL can open one directly. See docs/SETUP_FILE.md.
+@interface ATEMSetupLabel : NSObject
+@property(nonatomic, readonly) int64_t endpointID;
+@property(nonatomic, copy, readonly, nullable) NSString *longName;
+@property(nonatomic, copy, readonly, nullable) NSString *shortName;
+@end
+
+@interface ATEMSetupMultiviewWindow : NSObject
+/// SDK window index (0-based physical position, as in the multiview API).
+@property(nonatomic, readonly) NSUInteger window;
+@property(nonatomic, readonly) int64_t sourceID;
+@end
+
+@interface ATEMSetupMultiview : NSObject
+/// 1-based multiview number.
+@property(nonatomic, readonly) NSUInteger number;
+@property(nonatomic, strong, readonly, nullable) NSNumber *layout;          // ATEMMultiviewLayout
+@property(nonatomic, strong, readonly, nullable) NSNumber *labelsVisible;   // BOOL
+@property(nonatomic, strong, readonly, nullable) NSNumber *bordersVisible;  // BOOL
+@property(nonatomic, copy, readonly) NSArray<ATEMSetupMultiviewWindow *> *windows;
+@end
+
+@interface ATEMSetupAuxRoute : NSObject
+/// The aux's SDK output ID (8001 = Aux 1).
+@property(nonatomic, readonly) int64_t auxOutputID;
+@property(nonatomic, readonly) int64_t sourceID;
+@end
+
+@interface ATEMSetup : NSObject
+@property(nonatomic, copy, readonly) NSString *name;
+/// Address the file was written for, if any. A mismatch is reported, not enforced.
+@property(nonatomic, copy, readonly, nullable) NSString *address;
+/// e.g. @"2160p23.98" (matched against the switcher's supported modes) or a raw mode number.
+@property(nonatomic, copy, readonly, nullable) NSString *videoMode;
+@property(nonatomic, copy, readonly) NSArray<ATEMSetupLabel *> *labels;
+@property(nonatomic, copy, readonly) NSArray<ATEMSetupMultiview *> *multiviews;
+@property(nonatomic, copy, readonly) NSArray<ATEMSetupAuxRoute *> *auxRoutes;
+/// Parses and checks an atem-setup/1 document. Every problem (bad label length, unknown
+/// layout name, missing field) is collected; the result is nil if there were any.
++ (nullable instancetype)setupWithJSONData:(NSData *)data problems:(NSArray<NSString *> *_Nullable *_Nullable)problems;
+@end
+
+typedef NS_ENUM(NSInteger, ATEMSetupItemStatus) {
+    ATEMSetupItemStatusUnchanged,    // the switcher already had this value
+    ATEMSetupItemStatusConfirmed,    // written and read back from the switcher
+    ATEMSetupItemStatusUnconfirmed,  // written, but the switcher did not report the new value in time
+    ATEMSetupItemStatusRejected,     // refused by the switcher or not possible on this model
+    ATEMSetupItemStatusSkipped,      // not attempted (e.g. the run was interrupted)
+};
+
+@interface ATEMSetupItemResult : NSObject
+@property(nonatomic, copy, readonly) NSString *kind;    // @"video standard", @"label", @"multiview", @"aux"
+@property(nonatomic, copy, readonly) NSString *target;  // e.g. @"Input 3", @"Aux 24", @"MV 1 window 5"
+@property(nonatomic, readonly) ATEMSetupItemStatus status;
+@property(nonatomic, copy, readonly) NSString *detail;
+@end
+
+@interface ATEMSetupReport : NSObject
+@property(nonatomic, copy, readonly) NSString *setupName;
+@property(nonatomic, copy, readonly) NSArray<ATEMSetupItemResult *> *items;
+/// YES when nothing was rejected, unconfirmed or skipped.
+@property(nonatomic, readonly) BOOL succeeded;
+/// One line, e.g. "42 confirmed, 10 unchanged, 1 rejected".
+@property(nonatomic, copy, readonly) NSString *summary;
+/// Plain-text table of every item, for a log or a details view.
+@property(nonatomic, copy, readonly) NSString *detailText;
+@end
+
 @interface ATEMController : NSObject
 
 @property(nonatomic, copy, nullable) void (^stateHandler)(ATEMState *state);
@@ -265,6 +357,8 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 - (void)connectToAddress:(NSString *)address;
 - (void)disconnect;
 - (void)enterDemoMode;
+/// Chooses the M/E that the switching commands and the published snapshot address.
+- (void)selectMixEffectBlock:(NSUInteger)index;
 
 - (void)setProgramInput:(int64_t)inputID;
 - (void)setPreviewInput:(int64_t)inputID;
@@ -280,8 +374,13 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 - (void)setDownstreamKey:(NSUInteger)index tied:(BOOL)tied;
 - (void)performDownstreamKeyAuto:(NSUInteger)index;
 - (void)setAuxOutput:(NSUInteger)index source:(int64_t)sourceID;
-/// Sets the switcher-stored long and short labels for an input or output endpoint.
-- (void)setLabelForInput:(int64_t)inputID longName:(NSString *)longName shortName:(NSString *)shortName;
+/// Routes the aux whose SDK input ID is auxOutputID. A missing aux, or a source the aux
+/// cannot take, is reported through ATEMCommandDidFailNotification instead of ignored.
+- (void)setAuxWithOutputID:(int64_t)auxOutputID source:(int64_t)sourceID;
+/// Sets the switcher-stored labels for an input or output endpoint. An empty or nil
+/// name leaves that half unchanged. Labels over the limits or with non-ASCII characters
+/// are refused (ATEMCommandDidFailNotification) rather than truncated by the switcher.
+- (void)setLabelForInput:(int64_t)inputID longName:(nullable NSString *)longName shortName:(nullable NSString *)shortName;
 /// Sets one colour generator. Hue is in degrees and wraps; saturation and luma clamp to 0...1.
 - (void)setColorGenerator:(NSUInteger)index
                       hue:(double)hue
@@ -319,12 +418,23 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 - (void)setHyperDeck:(int64_t)deckID autoRollOnTake:(BOOL)enabled;
 - (void)setHyperDeck:(int64_t)deckID autoRollFrameDelay:(NSUInteger)frames;
 
+/// Applies a project setup in a safe order: video standard first (waiting until the
+/// switcher reports it, then re-reading every source table), then labels, multiviews and
+/// aux routes, then reads everything back. Disruptive if the standard changes: not for
+/// use on air. The completion runs on the main thread.
+- (void)applySetup:(ATEMSetup *)setup completion:(void (^)(ATEMSetupReport *report))completion;
+
 - (void)shutdown;
 
 + (BOOL)isRuntimeInstalled;
 + (NSString *)runtimePath;
 
 @end
+
+FOUNDATION_EXPORT const NSUInteger kATEMLongLabelLimit;
+FOUNDATION_EXPORT const NSUInteger kATEMShortLabelLimit;
+/// nil if the pair can be stored as an ATEM label, otherwise a sentence saying why not.
+FOUNDATION_EXPORT NSString *_Nullable ATEMLabelValidationError(NSString *_Nullable longName, NSString *_Nullable shortName);
 
 FOUNDATION_EXPORT int ATEMRunSelfTest(void);
 FOUNDATION_EXPORT int ATEMPrintDiagnostics(void);
