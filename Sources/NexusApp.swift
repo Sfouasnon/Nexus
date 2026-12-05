@@ -136,6 +136,7 @@ final class Workspace {
             atems.remove(at: index)
             clearDefaults(suite: "com.local.nexus-control.atem.\(id)")
             UserDefaults.standard.removeObject(forKey: "nexus.atem.\(id).0.address")
+            UserDefaults.standard.removeObject(forKey: "nexus.atem.\(id).0.address.autoConnect")
             UserDefaults.standard.removeObject(forKey: "nexus.atem.\(id).1.address")
             UserDefaults.standard.set(atems.map(\.id), forKey: "nexus.atems")
         } else if let id = selection.removingPrefix("videohub:"),

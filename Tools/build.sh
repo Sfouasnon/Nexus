@@ -11,7 +11,7 @@ python3 Tools/generate_video_modes.py --header "$INCLUDE/BMDSwitcherAPI.h" --out
 arch="$(uname -m)"
 for source in Sources/ATEM/*Controller.mm Sources/NexusBridge.mm "$INCLUDE/BMDSwitcherAPIDispatch.cpp"; do
     object="build/objects/$(basename "${source%.*}").o"
-    xcrun clang++ -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -arch "$arch" -mmacosx-version-min=14.0 -I"$INCLUDE" -ISources -ISources/ATEM -c "$source" -o "$object"
+    xcrun clang++ -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -DATEM_CNTRL_EMBEDDED=1 -arch "$arch" -mmacosx-version-min=14.0 -I"$INCLUDE" -ISources -ISources/ATEM -c "$source" -o "$object"
 done
 xcrun swiftc -parse-as-library -swift-version 5 -D DEBUG -import-objc-header Sources/NexusBridge.h \
     -module-name Nexus -target "$arch-apple-macos14.0" \

@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#include <signal.h>
 #import "ATEMController.h"
 #import "AudioWindowController.h"
 #import "ColorWindowController.h"
@@ -42,6 +43,15 @@
     quit.keyEquivalentModifierMask = NSEventModifierFlagCommand;
     applicationItem.submenu = applicationMenu;
     [mainMenu addItem:applicationItem];
+
+    NSMenuItem *fileItem = [[NSMenuItem alloc] initWithTitle:@"File" action:nil keyEquivalent:@""];
+    NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+    NSMenuItem *applySetup = [fileMenu addItemWithTitle:@"Apply Setup File\u2026"
+                                                 action:@selector(applySetupFile:)
+                                          keyEquivalent:@"o"];
+    applySetup.target = self;
+    fileItem.submenu = fileMenu;
+    [mainMenu addItem:fileItem];
 
     NSMenuItem *editItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
     NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
@@ -194,6 +204,13 @@
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+- (void)applySetupFile:(id)sender
+{
+    (void)sender;
+    [self showWindowController:self.windowController];
+    [self.windowController presentApplySetupPanel];
+}
+
 - (void)showSwitcherConsole:(id)sender
 {
     (void)sender;
@@ -304,6 +321,8 @@
 
 int main(int argc, const char *argv[])
 {
+    // Pipe writes to the camera helper must never kill the app if it has died.
+    signal(SIGPIPE, SIG_IGN);
     (void)argc;
     (void)argv;
     @autoreleasepool {
