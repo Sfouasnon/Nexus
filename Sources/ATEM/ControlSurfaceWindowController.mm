@@ -2129,7 +2129,24 @@ static void SelectSourceItem(NSPopUpButton *popup, int64_t sourceID, NSArray<ATE
         [alert beginSheetModalForWindow:[self hostWindow] completionHandler:nil];
         return;
     }
-    ATEMState *state = self.state;
+    ATEMController *controller = self.activeController;
+    ATEMState *state = controller.latestState;
+    NSString *reviewedAddress = [controller.currentAddress copy];
+    BOOL liveTarget = reviewedAddress.length && (state.isConnected || state.isDemo);
+    BOOL addressMismatch = setup.address.length &&
+        ![setup.address.lowercaseString isEqualToString:reviewedAddress.lowercaseString];
+    if (!liveTarget || addressMismatch) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = @"Setup can’t be applied.";
+        alert.informativeText = !liveTarget
+            ? @"Connect to the intended switcher and review the setup again. Nothing was applied."
+            : [NSString stringWithFormat:@"This file targets %@, not %@. Nothing was applied.",
+               setup.address, reviewedAddress];
+        [alert addButtonWithTitle:@"OK"];
+        [alert beginSheetModalForWindow:[self hostWindow] completionHandler:nil];
+        return;
+    }
     NSMutableArray<NSString *> *changes = [NSMutableArray array];
     if (setup.videoMode.length)
         [changes addObject:[NSString stringWithFormat:@"Video standard %@ (if different, every output re-syncs; not for use on air)", setup.videoMode]];
@@ -2141,12 +2158,9 @@ static void SelectSourceItem(NSPopUpButton *popup, int64_t sourceID, NSArray<ATE
         [changes addObject:[NSString stringWithFormat:@"%lu aux routes", (unsigned long)setup.auxRoutes.count]];
     NSAlert *alert = [[NSAlert alloc] init];
     alert.alertStyle = setup.videoMode.length ? NSAlertStyleCritical : NSAlertStyleWarning;
-    alert.messageText = [NSString stringWithFormat:@"Apply “%@” to %@?", setup.name,
-                         state.productName.length ? state.productName : @"this switcher"];
-    NSString *addressNote = setup.address.length && ![setup.address isEqualToString:self.activeController.currentAddress]
-        ? [NSString stringWithFormat:@"\n\nThis file was written for %@; this switcher is %@.", setup.address, self.activeController.currentAddress]
-        : @"";
-    alert.informativeText = [NSString stringWithFormat:@"• %@%@", [changes componentsJoinedByString:@"\n• "], addressNote];
+    alert.messageText = [NSString stringWithFormat:@"Apply “%@” to %@ (%@)?", setup.name,
+                         state.productName.length ? state.productName : @"this switcher", reviewedAddress];
+    alert.informativeText = [NSString stringWithFormat:@"• %@", [changes componentsJoinedByString:@"\n• "]];
     NSButton *apply = [alert addButtonWithTitle:@"Apply"];
     NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
     apply.keyEquivalent = @"";
@@ -2155,7 +2169,18 @@ static void SelectSourceItem(NSPopUpButton *popup, int64_t sourceID, NSArray<ATE
     [alert beginSheetModalForWindow:[self hostWindow] completionHandler:^(NSModalResponse response) {
         if (response != NSAlertFirstButtonReturn)
             return;
-        [weakSelf.activeController applySetup:setup completion:^(ATEMSetupReport *report) {
+        ControlSurfaceWindowController *windowController = weakSelf;
+        if (!windowController)
+            return;
+        if (windowController.activeController != controller) {
+            NSAlert *changed = [[NSAlert alloc] init];
+            changed.messageText = @"The selected switcher changed.";
+            changed.informativeText = @"Nothing was applied. Select the intended switcher and review the file again.";
+            [changed addButtonWithTitle:@"OK"];
+            [changed beginSheetModalForWindow:[windowController hostWindow] completionHandler:nil];
+            return;
+        }
+        [controller applySetup:setup reviewedAddress:reviewedAddress completion:^(ATEMSetupReport *report) {
             [weakSelf showSetupReport:report];
         }];
     }];

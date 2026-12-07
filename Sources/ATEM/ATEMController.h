@@ -308,7 +308,7 @@ typedef NS_ENUM(NSUInteger, ATEMHyperDeckPlayerState) {
 
 @interface ATEMSetup : NSObject
 @property(nonatomic, copy, readonly) NSString *name;
-/// Address the file was written for, if any. A mismatch is reported, not enforced.
+/// Address the file was written for, if any. A mismatch rejects the entire setup.
 @property(nonatomic, copy, readonly, nullable) NSString *address;
 /// e.g. @"2160p23.98" (matched against the switcher's supported modes) or a raw mode number.
 @property(nonatomic, copy, readonly, nullable) NSString *videoMode;
@@ -423,6 +423,10 @@ typedef NS_ENUM(NSInteger, ATEMSetupItemStatus) {
 /// aux routes, then reads everything back. Disruptive if the standard changes: not for
 /// use on air. The completion runs on the main thread.
 - (void)applySetup:(ATEMSetup *)setup completion:(void (^)(ATEMSetupReport *report))completion;
+/// Also requires the live target address to match the one shown during operator review.
+- (void)applySetup:(ATEMSetup *)setup
+   reviewedAddress:(nullable NSString *)reviewedAddress
+        completion:(void (^)(ATEMSetupReport *report))completion;
 
 - (void)shutdown;
 

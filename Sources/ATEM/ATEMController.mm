@@ -1346,8 +1346,14 @@ static NSNumber *SetupLayout(id value)
 
     ATEMSetup *setup = [[ATEMSetup alloc] init];
     setup.name = [document[@"name"] isKindOfClass:NSString.class] ? document[@"name"] : @"Untitled setup";
-    if ([document[@"address"] isKindOfClass:NSString.class])
-        setup.address = document[@"address"];
+    id address = document[@"address"];
+    if (address) {
+        if (![address isKindOfClass:NSString.class] ||
+            [(NSString *)address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0)
+            [problems addObject:@"\"address\" must be a non-empty string when present."];
+        else
+            setup.address = address;
+    }
     id mode = document[@"videoMode"];
     if ([mode isKindOfClass:NSString.class])
         setup.videoMode = mode;
@@ -4292,6 +4298,14 @@ NSString *ATEMLabelValidationError(NSString *longName, NSString *shortName)
 
 - (void)applySetup:(ATEMSetup *)setup completion:(void (^)(ATEMSetupReport *report))completion
 {
+    [self applySetup:setup reviewedAddress:nil completion:completion];
+}
+
+- (void)applySetup:(ATEMSetup *)setup
+   reviewedAddress:(NSString *)reviewedAddress
+        completion:(void (^)(ATEMSetupReport *report))completion
+{
+    NSString *reviewedTarget = [reviewedAddress copy];
     ATEMSetupRun *run = [[ATEMSetupRun alloc] init];
     run.setup = setup;
     run.completion = completion;
@@ -4303,11 +4317,22 @@ NSString *ATEMLabelValidationError(NSString *longName, NSString *shortName)
             [self finishSetupRunLocked:run];
             return;
         }
-        if (setup.address.length && !self->_demo &&
-            ![setup.address.lowercaseString isEqualToString:self->_targetAddressLocked.lowercaseString]) {
-            ATEMSetupItemResult *note = SetupItem(run, @"address", setup.address);
-            note.status = ATEMSetupItemStatusUnchanged;
-            note.detail = [NSString stringWithFormat:@"Written for %@ but applied to %@.", setup.address, self->_targetAddressLocked];
+        // Validate on the control queue against the live target before any setup setter.
+        NSString *liveAddress = self->_targetAddressLocked;
+        if (reviewedTarget && ![reviewedTarget.lowercaseString isEqualToString:liveAddress.lowercaseString]) {
+            ATEMSetupItemResult *item = SetupItem(run, @"reviewed target", reviewedTarget);
+            item.status = ATEMSetupItemStatusRejected;
+            item.detail = @"The connected address changed after review. Nothing was applied; review the file again.";
+            [self finishSetupRunLocked:run];
+            return;
+        }
+        if (setup.address.length && ![setup.address.lowercaseString isEqualToString:liveAddress.lowercaseString]) {
+            ATEMSetupItemResult *item = SetupItem(run, @"address", setup.address);
+            item.status = ATEMSetupItemStatusRejected;
+            item.detail = [NSString stringWithFormat:@"This file targets %@, not %@. Nothing was applied.",
+                           setup.address, liveAddress.length ? liveAddress : @"the connected switcher"];
+            [self finishSetupRunLocked:run];
+            return;
         }
         [self runSetupVideoModeLocked:run];
     });
@@ -5131,21 +5156,57 @@ int ATEMRunSelfTest(void)
         deadline = [NSDate dateWithTimeIntervalSinceNow:1.0];
         while (!setupController.latestState.isDemo && deadline.timeIntervalSinceNow > 0)
             [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-        __block ATEMSetupReport *setupReport = nil;
-        [setupController applySetup:setup completion:^(ATEMSetupReport *report) { setupReport = report; }];
-        deadline = [NSDate dateWithTimeIntervalSinceNow:6.0];
-        while (!setupReport && deadline.timeIntervalSinceNow > 0)
-            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        ATEMSetupReport *(^applyAndWait)(ATEMSetup *, NSString *) =
+            ^ATEMSetupReport *(ATEMSetup *candidate, NSString *reviewedAddress) {
+                __block ATEMSetupReport *report = nil;
+                void (^completed)(ATEMSetupReport *) = ^(ATEMSetupReport *result) { report = result; };
+                if (reviewedAddress)
+                    [setupController applySetup:candidate reviewedAddress:reviewedAddress completion:completed];
+                else
+                    [setupController applySetup:candidate completion:completed];
+                NSDate *until = [NSDate dateWithTimeIntervalSinceNow:6.0];
+                while (!report && until.timeIntervalSinceNow > 0)
+                    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+                return report;
+            };
+        ATEMSetup *(^addressedSetup)(NSString *) = ^ATEMSetup *(NSString *address) {
+            NSString *addressed = [NSString stringWithFormat:@"{\"address\":\"%@\",%@", address, [json substringFromIndex:1]];
+            return [ATEMSetup setupWithJSONData:[addressed dataUsingEncoding:NSUTF8StringEncoding] problems:NULL];
+        };
+        ATEMState *before = setupController.latestState;
+        BOOL (^rejectedWithoutChanges)(ATEMSetupReport *, NSString *) = ^BOOL(ATEMSetupReport *report, NSString *kind) {
+            ATEMState *after = setupController.latestState;
+            return report && !report.succeeded && report.items.count == 1 &&
+                report.items.firstObject.status == ATEMSetupItemStatusRejected &&
+                [report.items.firstObject.kind isEqualToString:kind] &&
+                after.videoMode == before.videoMode &&
+                after.auxOutputs[1].sourceID == before.auxOutputs[1].sourceID &&
+                after.multiviews[0].layout == before.multiviews[0].layout &&
+                [LabelTargetForID(after.labelTargets, 1).shortName
+                    isEqualToString:LabelTargetForID(before.labelTargets, 1).shortName];
+        };
+        ATEMSetup *wrongTarget = addressedSetup(@"other-switcher");
+        if (!setupController.latestState.isDemo || !wrongTarget || addressedSetup(@"") ||
+            !rejectedWithoutChanges(applyAndWait(wrongTarget, nil), @"address") ||
+            !rejectedWithoutChanges(applyAndWait(setup, @"previous-switcher"), @"reviewed target")) {
+            [setupController shutdown];
+            return 23;
+        }
+        ATEMSetupReport *setupReport = applyAndWait(setup, nil);
         BOOL setupOK = setupReport.succeeded && setupReport.items.count == 6 &&
             [LabelTargetForID(setupController.latestState.labelTargets, 1).shortName isEqualToString:@"AA1"] &&
             setupController.latestState.auxOutputs[1].sourceID == 3020 &&
             setupController.latestState.multiviews[0].layout == ATEMMultiviewLayoutProgramBottom;
         if (!setupOK)
             printf("%s", setupReport.detailText.UTF8String ?: "no report\n");
+        ATEMSetup *matchingTarget = addressedSetup(@"DEMO");
+        ATEMSetupReport *matchingReport = matchingTarget ? applyAndWait(matchingTarget, @"demo") : nil;
         [setupController shutdown];
         if (!setupOK)
             return 22;
-        printf("project setup apply and read-back: ok\n");
+        if (!matchingReport.succeeded || matchingReport.items.count != 6)
+            return 24;
+        printf("project setup target guard and address-less apply: ok\n");
         printf("input and output label model: ok\n");
         printf("independent dual sessions: ok\n");
         printf("multiview configuration model (all 16 layouts): ok\n");
