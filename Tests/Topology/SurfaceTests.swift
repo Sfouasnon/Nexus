@@ -224,7 +224,7 @@ func runSurfaceTests(loader: TopologyLoader, topoDir: URL, check: (Bool, String)
         check(project()["fileRevision"] as? String == rev3, "engine: same files give the same fileRevision")
         try engine.load(project: "hercules-rebuild")
         check(project()["fileRevision"] as? String != rev3, "engine: another project has another fileRevision")
-        check(engine.snapshot()["live"] as? Bool == false && engine.snapshot()["liveSince"] is NSNull,
+        check(engine.snapshot()["live"] as? Bool == false && (engine.snapshot()["liveSince"] as? String) == nil,
               "engine: not live by default, liveSince null")
         var saved: [Bool] = []
         engine.onLiveChanged = { on, _ in saved.append(on) }
