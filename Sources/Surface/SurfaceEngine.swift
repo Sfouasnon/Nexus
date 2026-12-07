@@ -25,6 +25,15 @@ final class SurfaceEngine {
     private(set) var projectID = ""
     private(set) var state = PlantSnapshot()
     private(set) var revision = 0
+    /// Opaque id of the loaded show file's bytes (project + every workstation and library file
+    /// it pulls in). "" when no project is loaded. See TopologyReadLog.revision.
+    private(set) var fileRevision = ""
+    /// "Show is live": set by the operator, read by CompanionRouting, which regenerates buttons
+    /// only while this is false. Changes no routing. Survives a project switch.
+    private(set) var live = false
+    private(set) var liveSince: Date?
+    /// Persist the live flag (the app keeps it across relaunches).
+    var onLiveChanged: (Bool, Date?) -> Void = { _, _ in }
 
     /// Called after anything a surface shows may have changed. The server coalesces.
     var onChange: () -> Void = {}
@@ -60,12 +69,14 @@ final class SurfaceEngine {
     }
 
     func load(project: String) throws {
-        let loader = TopologyLoader(root: topologyDir.appendingPathComponent("json"))
+        let readLog = TopologyReadLog()
+        let loader = TopologyLoader(root: topologyDir.appendingPathComponent("json"), readLog: readLog)
         let json = try loader.loadJSON("projects/\(project).json")
         let t = try loader.project(json: json)
         topo = t
         raw = json
         projectID = project
+        fileRevision = readLog.revision
         reset()
         let errors = t.issues.filter { $0.level == .error }.count
         notices.append("Loaded \(project): \(t.sources.count) sources, \(t.destinations.count) destinations"
@@ -76,6 +87,7 @@ final class SurfaceEngine {
     func unload() {
         topo = nil
         projectID = ""
+        fileRevision = ""
         reset()
         changed()
     }
@@ -89,6 +101,23 @@ final class SurfaceEngine {
     }
 
     func note(_ line: String) { notices.append(line) }
+
+    /// Sets "show is live". `since` restores a saved start time; otherwise going live stamps now.
+    func setLive(_ on: Bool, since: Date? = nil, surface: String? = nil) {
+        guard on != live else { return }
+        live = on
+        liveSince = on ? (since ?? Date()) : nil
+        log(["type": "show.live", "surface": surface as Any, "on": on,
+             "since": liveSince.map { Self.iso($0) } as Any])
+        onLiveChanged(live, liveSince)
+        changed()
+    }
+
+    static func iso(_ d: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f.string(from: d)
+    }
 
     // MARK: - Commands
 
@@ -104,10 +133,15 @@ final class SurfaceEngine {
             return out
         }
         func invalid(_ why: String) -> [String: Any] { ack(Self.refusal("invalid", why)) }
-        let known = ["route", "salvo", "view", "favorite.bind", "favorite.clear", "ping"]
+        let known = ["route", "salvo", "view", "favorite.bind", "favorite.clear", "ping", "show.live"]
         guard known.contains(type) else { return nil }
         guard msg["id"] != nil else { return invalid("missing id") }
         if type == "ping" { return ack() }
+        if type == "show.live" {
+            guard let on = msg["on"] as? Bool else { return invalid("show.live needs on: true or false") }
+            setLive(on, surface: surface)
+            return ack()
+        }
         guard topo != nil else { return ack(Self.refusal("unknown", "no project is loaded in Nexus")) }
 
         switch type {
@@ -323,7 +357,8 @@ final class SurfaceEngine {
 
     func snapshot() -> [String: Any] {
         guard let topo else {
-            return ["revision": revision, "project": ["id": "", "label": "No project loaded"], "online": false,
+            return ["revision": revision, "project": ["id": "", "label": "No project loaded", "fileRevision": NSNull()],
+                    "online": false, "live": live, "liveSince": liveSince.map { Self.iso($0) } as Any,
                     "sources": [], "groups": [], "destinations": [], "views": [], "favorites": [], "salvos": []]
         }
         let protected = topo.protectedDestinations(state)
@@ -356,8 +391,11 @@ final class SurfaceEngine {
              "route": ["source": e.value.source, "looks": e.value.looks, "destination": e.value.destination]]
         }
         return ["revision": revision,
-                "project": ["id": projectID, "label": topo.label.isEmpty ? projectID : topo.label],
+                "project": ["id": projectID, "label": topo.label.isEmpty ? projectID : topo.label,
+                            "fileRevision": fileRevision],
                 "online": true,
+                "live": live,
+                "liveSince": liveSince.map { Self.iso($0) } as Any,
                 "sources": topo.sources.entries.map { e -> [String: Any] in ["id": e.key, "name": e.value.name, "group": e.value.group] },
                 "groups": groups,
                 "destinations": dests,

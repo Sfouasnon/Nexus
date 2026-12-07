@@ -487,6 +487,13 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         stop.target = self
         stop.isEnabled = surface.isRunning
         surfaceMenu.addItem(stop)
+        surfaceMenu.addItem(.separator())
+        let live = NSMenuItem(title: "Show Is Live", action: #selector(toggleShowLive), keyEquivalent: "")
+        live.target = self
+        live.isEnabled = surface.isRunning
+        live.state = surface.isLive ? .on : .off
+        live.toolTip = "Tells CompanionRouting not to regenerate buttons. Changes no routing."
+        surfaceMenu.addItem(live)
         let log = NSMenuItem(title: "Show Route Log", action: #selector(showRouteLog), keyEquivalent: "")
         log.target = self
         surfaceMenu.addItem(log)
@@ -505,6 +512,7 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func stopSurface() { surface.stop() }
+    @objc private func toggleShowLive() { surface.setLive(!surface.isLive) }
     @objc private func showRouteLog() {
         NSWorkspace.shared.activateFileViewerSelecting([SurfaceController.supportDir.appendingPathComponent("route-log.jsonl")])
     }

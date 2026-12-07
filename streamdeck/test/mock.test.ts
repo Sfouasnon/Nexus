@@ -273,6 +273,21 @@ test("example-3cam looks: Ext LUT for A; B can only get it by stealing the one D
 	assert.equal(lookFace(snapshot, deck).primary, "Ext LUT");
 });
 
+test("show file revision and show is live", { skip }, async () => {
+	let snapshot = await waitFor((s) => s.project.id !== "", "project");
+	assert.match(snapshot.project.fileRevision ?? "", /^sha256:[0-9a-f]{16}$/);
+	assert.equal(snapshot.live, false);
+	assert.equal(snapshot.liveSince, null);
+	assert.equal((await bridge.raw({ type: "show.live", on: true })).ok, true);
+	snapshot = await waitFor((s) => s.live === true, "live");
+	assert.match(snapshot.liveSince ?? "", /^\d{4}-\d\d-\d\dT/);
+	const bad = await bridge.raw({ type: "show.live", on: "yes" });
+	if (!bad.ok) assert.equal(bad.refusal.code, "invalid");
+	else assert.fail("show.live with a string must be refused");
+	assert.equal((await bridge.raw({ type: "show.live", on: false })).ok, true);
+	await waitFor((s) => s.live === false && s.liveSince === null, "not live");
+});
+
 test("bad commands are refused, not crashed on", { skip }, async () => {
 	const bad = await bridge.raw({ type: "route", source: 5 });
 	assert.equal(bad.ok, false);

@@ -24,6 +24,10 @@ final class SurfaceController {
     }
 
     var isRunning: Bool { engine != nil }
+    var isLive: Bool { engine?.live ?? false }
+
+    /// Operator toggle for "show is live" (Surface menu). Only while the surface runs.
+    func setLive(_ on: Bool) { engine?.setLive(on, surface: "menu") }
     var projectID: String? { engine?.projectID }
 
     /// `--topology <dir>`, else the `nexus.topologyDir` default, else Topology/ next to the
@@ -66,7 +70,8 @@ final class SurfaceController {
         case .failed(let why): port = "failed: \(why)"
         case .stopped: port = "stopped"
         }
-        return "Surface v2: \(engine.projectID), \(port), \(server.clientCount) deck connection(s)"
+        return "Surface v2: \(engine.projectID)\(engine.live ? " (SHOW LIVE)" : ""), \(port), "
+            + "\(server.clientCount) deck connection(s)"
     }
 
     func start(project: String) throws {
@@ -82,6 +87,18 @@ final class SurfaceController {
         }
         let logURL = Self.supportDir.appendingPathComponent("route-log.jsonl")
         engine.onLog = { line in Self.append(line, to: logURL) }
+        // "Show is live" outlives a relaunch: Nexus coming back mid-show must not tell
+        // CompanionRouting it's free to rebuild buttons.
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "nexus.surface.showLive") {
+            let t = defaults.double(forKey: "nexus.surface.showLiveSince")
+            engine.setLive(true, since: t > 0 ? Date(timeIntervalSince1970: t) : nil, surface: "restored")
+        }
+        engine.onLiveChanged = { [weak self] on, since in
+            defaults.set(on, forKey: "nexus.surface.showLive")
+            defaults.set(since?.timeIntervalSince1970 ?? 0, forKey: "nexus.surface.showLiveSince")
+            self?.onStatusChange()
+        }
         try engine.load(project: project)
         refreshDrivers(engine)
         for line in engine.notices { Self.append(SurfaceEngine.encode(["time": ISO8601DateFormatter().string(from: Date()),
