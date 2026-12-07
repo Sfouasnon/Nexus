@@ -415,7 +415,8 @@ static NSButton *LBButton(NSString *title, id target, SEL action)
     self.switcherLabel.stringValue = [NSString stringWithFormat:@"ATEM %@ — %@", sessionName, product];
     self.statusLabel.stringValue = state.statusMessage.length ? state.statusMessage : @"Long and short labels are stored on the switcher.";
     self.statusDot.layer.backgroundColor = (state.isDemo ? LBViolet() : (state.isConnected ? LBGreen() : LBMuted())).CGColor;
-
+    if (!ATEM_CNTRL_EMBEDDED)
+        self.window.title = [NSString stringWithFormat:@"ATEM CNTRL — Labels — Session %@", sessionName];
 
     NSString *signature = [self structureSignatureForTargets:state.labelTargets];
     if (![signature isEqualToString:self.structureSignature]) {
@@ -514,20 +515,37 @@ static NSButton *LBButton(NSString *title, id target, SEL action)
     [self.window makeFirstResponder:nil];
     NSString *longName = [row.longField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString *shortName = [row.shortField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (longName.length == 0 || shortName.length == 0) {
+    ATEMLabelTargetState *current = nil;
+    for (ATEMLabelTargetState *target in self.activeController.latestState.labelTargets)
+        if (target.inputID == row.inputID)
+            current = target;
+    // Send only the half that changed, so this never overwrites a name another client
+    // (Companion, ATEM Software Control) set on the other half.
+    NSString *sendLong = [longName isEqualToString:current.longName ?: @""] ? @"" : longName;
+    NSString *sendShort = [shortName isEqualToString:current.shortName ?: @""] ? @"" : shortName;
+    if (sendLong.length == 0 && sendShort.length == 0) {
+        row.dirty = NO;
+        row.applyButton.enabled = NO;
+        self.statusLabel.stringValue = longName.length || shortName.length
+            ? @"Nothing to apply: the switcher already has these labels."
+            : @"Labels cannot be cleared; type a new name.";
+        return;
+    }
+    NSString *problem = ATEMLabelValidationError(sendLong, sendShort);
+    if (problem) {
         NSBeep();
-        self.statusLabel.stringValue = @"Long and short labels cannot be empty.";
+        self.statusLabel.stringValue = problem;
         return;
     }
     row.longField.stringValue = longName;
     row.shortField.stringValue = shortName;
     row.dirty = NO;
     row.pending = YES;
-    row.pendingLongName = longName;
-    row.pendingShortName = shortName;
+    row.pendingLongName = sendLong.length ? sendLong : (current.longName ?: longName);
+    row.pendingShortName = sendShort.length ? sendShort : (current.shortName ?: shortName);
     row.pendingDeadline = CFAbsoluteTimeGetCurrent() + 2.0;
     row.applyButton.enabled = NO;
-    [self.activeController setLabelForInput:row.inputID longName:longName shortName:shortName];
+    [self.activeController setLabelForInput:row.inputID longName:sendLong shortName:sendShort];
 }
 
 - (void)applyPressed:(NSButton *)sender

@@ -163,6 +163,9 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
         self.translatesAutoresizingMaskIntoConstraints = NO;
         [self.heightAnchor constraintGreaterThanOrEqualToConstant:36].active = YES;
         self.accessibilityLabel = title;
+        // Switching buttons must never take keyboard focus: with Full Keyboard Access
+        // on, Tab then Space would otherwise fire CUT, AUTO or FTB.
+        self.refusesFirstResponder = YES;
     }
     return self;
 }
@@ -343,12 +346,14 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 
 @interface ControlSurfaceWindowController () <NSTextFieldDelegate>
 @property(nonatomic, copy) NSArray<ATEMController *> *controllers;
-@property(nonatomic, copy) NSString *defaultsNamespace;
 @property(nonatomic, strong) NSMutableArray<ATEMState *> *sessionStates;
 @property(nonatomic) NSUInteger activeSessionIndex;
 @property(nonatomic, strong) ATEMState *state;
 
 @property(nonatomic, strong) NSSegmentedControl *sessionSelector;
+@property(nonatomic, copy, nullable) NSString *defaultsNamespace;
+@property(nonatomic, strong) NSSegmentedControl *mixEffectSelector;
+@property(nonatomic, strong) ATEMControlButton *applySetupButton;
 @property(nonatomic, strong) NSTextField *productLabel;
 @property(nonatomic, strong) NSTextField *statusLabel;
 @property(nonatomic, strong) NSView *statusDot;
@@ -380,6 +385,7 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 @property(nonatomic, strong) ATEMControlButton *autoButton;
 @property(nonatomic, strong) ATEMControlButton *ftbButton;
 @property(nonatomic, strong) NSSlider *tBar;
+@property(nonatomic) BOOL tBarLatched;
 @property(nonatomic, strong) NSTextField *framesLabel;
 
 @property(nonatomic, strong) NSStackView *dskStack;
@@ -420,15 +426,53 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 @end
 
 
+static const NSInteger kUnlistedSourceItemTag = -7001;
+
+/// Selects the menu item for sourceID. When the menu has none (a source this menu
+/// was not built with), shows it as an explicit extra item instead of leaving the
+/// previous selection up, which would show the wrong source.
+static void SelectSourceItem(NSPopUpButton *popup, int64_t sourceID, NSArray<ATEMInputState *> *inputs)
+{
+    if (!popup)
+        return;
+    NSMenuItem *unlisted = [popup.menu itemWithTag:kUnlistedSourceItemTag];
+    for (NSMenuItem *item in popup.itemArray) {
+        if (item.tag != kUnlistedSourceItemTag && item.representedObject &&
+            [item.representedObject longLongValue] == sourceID) {
+            if (unlisted)
+                [popup.menu removeItem:unlisted];
+            [popup selectItem:item];
+            return;
+        }
+    }
+    if (sourceID < 0)
+        return;
+    NSString *name = nil;
+    for (ATEMInputState *input in inputs)
+        if (input.inputID == sourceID)
+            name = input.longName;
+    NSString *title = name.length ? [NSString stringWithFormat:@"%@ (not selectable here)", name]
+                                  : [NSString stringWithFormat:@"Other source (ID %lld)", sourceID];
+    if (!unlisted) {
+        unlisted = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+        unlisted.tag = kUnlistedSourceItemTag;
+        unlisted.enabled = NO;
+        [popup.menu addItem:unlisted];
+    }
+    unlisted.title = title;
+    unlisted.representedObject = @(sourceID);
+    [popup selectItem:unlisted];
+}
+
 @implementation ControlSurfaceWindowController
 
 - (instancetype)initWithControllers:(NSArray<ATEMController *> *)controllers
 {
-    return [self initWithControllers:controllers defaultsNamespace:@"legacy"];
+    return [self initWithControllers:controllers defaultsNamespace:nil];
 }
 
 - (instancetype)initWithControllers:(NSArray<ATEMController *> *)controllers
-                   defaultsNamespace:(NSString *)defaultsNamespace
+                  defaultsNamespace:(nullable NSString *)defaultsNamespace
 {
     NSParameterAssert(controllers.count == 2);
     NSRect frame = NSMakeRect(0, 0, 1320, 860);
@@ -488,6 +532,10 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
         }];
         [self updateSessionSelector];
         [self applyState:self.sessionStates.firstObject];
+        // After the caller has wired handlers (and Nexus its defaults namespace).
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf autoConnectSavedSessions];
+        });
     }
     return self;
 }
@@ -499,15 +547,26 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 
 - (NSString *)addressDefaultsKeyForSession:(NSUInteger)index
 {
-    return [NSString stringWithFormat:@"nexus.atem.%@.%lu.address",
-            self.defaultsNamespace, (unsigned long)index];
+    if (self.defaultsNamespace)
+        return [NSString stringWithFormat:@"nexus.atem.%@.%lu.address", self.defaultsNamespace, (unsigned long)index];
+    return [NSString stringWithFormat:@"lastSwitcherAddress.%lu", (unsigned long)index];
 }
 
 - (NSString *)savedAddressForSession:(NSUInteger)index
 {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *address = [defaults stringForKey:[self addressDefaultsKeyForSession:index]];
+    if (address.length == 0 && index == 0 && !self.defaultsNamespace)
+        address = [defaults stringForKey:@"lastSwitcherAddress"];
     return address ?: @"";
+}
+
+- (void)selectSessionIndex:(NSUInteger)index
+{
+    if (index >= self.controllers.count)
+        return;
+    self.sessionSelector.selectedSegment = (NSInteger)index;
+    [self sessionChanged:self.sessionSelector];
 }
 
 - (void)saveAddressForActiveSession
@@ -534,16 +593,10 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     [self.sessionStates enumerateObjectsUsingBlock:^(ATEMState *state, NSUInteger index, BOOL *stop) {
         (void)stop;
         NSString *letter = index == 0 ? @"A" : @"B";
-        NSString *indicator = state.isConnected ? @"●" : (state.isConnecting ? @"…" : @"○");
+        NSString *indicator = state.isConnected ? @"●" : ((state.isConnecting || state.isReconnecting) ? @"…" : @"○");
         [self.sessionSelector setLabel:[NSString stringWithFormat:@"%@  %@", letter, indicator] forSegment:index];
     }];
     self.sessionSelector.selectedSegment = self.activeSessionIndex;
-}
-
-- (void)selectSessionIndex:(NSUInteger)index
-{
-    self.sessionSelector.selectedSegment = index;
-    [self sessionChanged:self.sessionSelector];
 }
 
 - (void)sessionChanged:(NSSegmentedControl *)sender
@@ -715,14 +768,30 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     NSView *header = [[ATEMHeaderView alloc] initWithFrame:NSZeroRect];
     header.wantsLayer = YES;
 
-    NSTextField *appTitle = Label(@"SWITCHER", 20, NSFontWeightSemibold, ThemeText());
+#if !ATEM_CNTRL_EMBEDDED
+    NSString *logoPath = [NSBundle.mainBundle pathForResource:@"ATEMCNTRL-Logo" ofType:@"png"];
+    NSImageView *brandLogo = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    brandLogo.translatesAutoresizingMaskIntoConstraints = NO;
+    brandLogo.image = [[NSImage alloc] initWithContentsOfFile:logoPath];
+    brandLogo.imageScaling = NSImageScaleProportionallyUpOrDown;
+    brandLogo.imageFrameStyle = NSImageFrameNone;
+    brandLogo.accessibilityLabel = @"ATEM CNTRL logo";
+    [header addSubview:brandLogo];
+    NSString *appName = @"ATEM CNTRL";
+#else
+    NSString *appName = @"SWITCHER";
+#endif
+
+    NSTextField *appTitle = Label(appName, 20, NSFontWeightSemibold, ThemeText());
     appTitle.translatesAutoresizingMaskIntoConstraints = NO;
-    NSMutableAttributedString *wordmark = [[NSMutableAttributedString alloc] initWithString:@"SWITCHER"];
+    NSMutableAttributedString *wordmark = [[NSMutableAttributedString alloc] initWithString:appName];
     [wordmark addAttributes:@{
         NSFontAttributeName: [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold],
         NSKernAttributeName: @0.7,
         NSForegroundColorAttributeName: ThemeText(),
     } range:NSMakeRange(0, wordmark.length)];
+    if (!ATEM_CNTRL_EMBEDDED)
+        [wordmark addAttribute:NSForegroundColorAttributeName value:ThemeCyan() range:NSMakeRange(5, 5)];
     appTitle.attributedStringValue = wordmark;
     [header addSubview:appTitle];
     NSTextField *subtitle = Label(@"LIVE SWITCHER CONSOLE", 9, NSFontWeightMedium, ThemeMuted());
@@ -841,7 +910,15 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     [header addSubview:mediaButton];
 
     [NSLayoutConstraint activateConstraints:@[
+#if !ATEM_CNTRL_EMBEDDED
+        [brandLogo.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:18],
+        [brandLogo.topAnchor constraintEqualToAnchor:header.topAnchor constant:10],
+        [brandLogo.widthAnchor constraintEqualToConstant:46],
+        [brandLogo.heightAnchor constraintEqualToConstant:46],
+        [appTitle.leadingAnchor constraintEqualToAnchor:brandLogo.trailingAnchor constant:8],
+#else
         [appTitle.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:22],
+#endif
         [appTitle.topAnchor constraintEqualToAnchor:header.topAnchor constant:11],
         [subtitle.leadingAnchor constraintEqualToAnchor:appTitle.leadingAnchor],
         [subtitle.topAnchor constraintEqualToAnchor:appTitle.bottomAnchor constant:0],
@@ -974,7 +1051,25 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 - (NSView *)buildBusesCard
 {
     NSStackView *content = nil;
-    ATEMCardView *card = [self cardWithTitle:@"M/E 1 — Program / Preview" accentColor:ThemeCyan() content:&content];
+    ATEMCardView *card = [self cardWithTitle:@"Program / Preview" accentColor:ThemeCyan() content:&content];
+    // Shown only on switchers with more than one M/E (Constellation 2/4 M/E). Program,
+    // Preview, transitions, the T-bar and upstream keys all follow the selected M/E.
+    self.mixEffectSelector = [NSSegmentedControl segmentedControlWithLabels:@[@"M/E 1"]
+                                                                trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                      target:self
+                                                                      action:@selector(mixEffectChanged:)];
+    self.mixEffectSelector.translatesAutoresizingMaskIntoConstraints = NO;
+    self.mixEffectSelector.segmentStyle = NSSegmentStyleCapsule;
+    self.mixEffectSelector.selectedSegmentBezelColor = ThemeCyan();
+    self.mixEffectSelector.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+    self.mixEffectSelector.accessibilityLabel = @"Active M/E";
+    self.mixEffectSelector.refusesFirstResponder = YES;
+    self.mixEffectSelector.hidden = YES;
+    [card addSubview:self.mixEffectSelector];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.mixEffectSelector.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [self.mixEffectSelector.topAnchor constraintEqualToAnchor:card.topAnchor constant:7],
+    ]];
     self.programScroll = [self busScrollWithStack:&_programStack];
     self.previewScroll = [self busScrollWithStack:&_previewStack];
     NSView *program = [self busRowWithName:@"PROGRAM" scroll:self.programScroll color:ThemeProgram()];
@@ -1102,6 +1197,17 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     [row addArrangedSubview:self.videoApplyButton];
     [self.videoApplyButton.widthAnchor constraintEqualToConstant:130].active = YES;
 
+    // Applies a whole project's share for this ATEM: standard, labels, multiviews, auxes.
+    self.applySetupButton = [[ATEMControlButton alloc] initWithTitle:@"APPLY SETUP FILE…"
+                                                              target:self
+                                                              action:@selector(applySetupPressed:)];
+    self.applySetupButton.activeColor = ThemeViolet();
+    self.applySetupButton.fillsWhenActive = NO;
+    self.applySetupButton.toolTip = @"Open an atem-setup/1 file and apply its video standard, labels, multiviews and aux routes to this ATEM.";
+    [row addArrangedSubview:self.applySetupButton];
+    [self.applySetupButton.widthAnchor constraintEqualToConstant:150].active = YES;
+    [self.requiresConnection addObject:self.applySetupButton];
+
     NSView *spacer = [[NSView alloc] initWithFrame:NSZeroRect];
     [spacer setContentHuggingPriority:NSLayoutPriorityDefaultLow - 1
                        forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -1168,6 +1274,7 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     self.tBar.continuous = YES;
     self.tBar.numberOfTickMarks = 11;
     self.tBar.allowsTickMarkValuesOnly = NO;
+    self.tBar.refusesFirstResponder = YES;
     [content addArrangedSubview:self.tBar];
     [self.tBar.heightAnchor constraintEqualToConstant:188].active = YES;
     [self.tBar.widthAnchor constraintEqualToConstant:40].active = YES;
@@ -1241,7 +1348,7 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     notice.layer.cornerRadius = 7;
     notice.layer.borderColor = [ThemeAmber() colorWithAlphaComponent:0.28].CGColor;
     notice.layer.borderWidth = 1;
-    NSTextField *text = [NSTextField wrappingLabelWithString:@"Tahoe safety mode: this build deliberately does not initialize IBMDSwitcherCameraControl. The supplied hang report blocks in camera-default transmission on the UI thread; core switching remains fully asynchronous here."];
+    NSTextField *text = [NSTextField wrappingLabelWithString:@"Tahoe safety mode: camera control never runs in this process. It starts only when you open Color and start its isolated engine, a separate helper that can be stopped without affecting switching."];
     text.translatesAutoresizingMaskIntoConstraints = NO;
     text.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
     text.textColor = Blend(ThemeAmber(), 0.28, ThemeText());
@@ -1766,19 +1873,24 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     self.state = state;
 
     NSString *sessionName = self.activeSessionIndex == 0 ? @"A" : @"B";
-    NSString *product = state.productName.length ? state.productName : (state.isConnecting ? @"Connecting…" : @"Not connected");
+    NSString *product = state.productName.length ? state.productName
+        : (state.isConnecting ? @"Connecting…" : (state.isReconnecting ? @"Reconnecting…" : @"Not connected"));
     self.productLabel.stringValue = [NSString stringWithFormat:@"ATEM %@ — %@", sessionName, product];
     self.statusLabel.stringValue = [NSString stringWithFormat:@"SESSION %@  •  %@", sessionName, state.statusMessage];
-
+    if (!ATEM_CNTRL_EMBEDDED)
+        self.window.title = [NSString stringWithFormat:@"ATEM CNTRL — Session %@ — %@", sessionName, product];
     self.statusDot.layer.backgroundColor = (state.isDemo ? ThemeViolet() :
                                             (state.isConnected ? ThemePreview() :
-                                             (state.isConnecting ? ThemeAmber() : ThemeMuted()))).CGColor;
-    self.connectButton.title = state.isConnected ? @"DISCONNECT" : (state.isConnecting ? @"CONNECTING" : @"CONNECT");
+                                             ((state.isConnecting || state.isReconnecting) ? ThemeAmber() : ThemeMuted()))).CGColor;
+    // While a reconnect is pending the button cancels it.
+    self.connectButton.title = state.isConnected ? @"DISCONNECT"
+        : (state.isConnecting ? @"CONNECTING" : (state.isReconnecting ? @"STOP RETRY" : @"CONNECT"));
     self.connectButton.accessibilityLabel = self.connectButton.title;
     self.connectButton.enabled = !state.isConnecting;
     self.connectButton.active = state.isConnected;
     self.demoButton.active = state.isDemo;
-    self.addressField.enabled = !state.isConnected && !state.isConnecting;
+    self.addressField.enabled = !state.isConnected && !state.isConnecting && !state.isReconnecting;
+    [self updateMixEffectSelector:state];
 
     NSArray<ATEMInputState *> *busInputs = [self inputs:state.inputs matchingAvailability:state.mixEffectInputAvailabilityMask];
     NSString *signature = [self signatureForInputs:busInputs];
@@ -1827,7 +1939,11 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     self.cutButton.active = NO;
     self.autoButton.active = state.isInTransition;
     self.ftbButton.active = state.isFadeToBlack || state.isFadeToBlackTransitioning;
-    self.tBar.doubleValue = state.transitionPosition;
+    // Don't move the bar under the operator's hand; release the latch on mouse-up.
+    if (([NSEvent pressedMouseButtons] & 1) == 0)
+        self.tBarLatched = NO;
+    if (!self.tBarLatched && !(self.tBar.highlighted && ([NSEvent pressedMouseButtons] & 1)))
+        self.tBar.doubleValue = state.transitionPosition;
     self.framesLabel.stringValue = state.isInTransition
         ? [NSString stringWithFormat:@"%u fr", state.transitionFramesRemaining]
         : @"READY";
@@ -1840,13 +1956,7 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     for (ATEMAuxState *aux in state.auxOutputs) {
         if (aux.index >= self.auxPopups.count)
             continue;
-        NSPopUpButton *popup = self.auxPopups[aux.index];
-        for (NSMenuItem *item in popup.itemArray) {
-            if ([item.representedObject longLongValue] == aux.sourceID) {
-                [popup selectItem:item];
-                break;
-            }
-        }
+        SelectSourceItem(self.auxPopups[aux.index], aux.sourceID, state.inputs);
     }
     for (ATEMMultiviewState *multiview in state.multiviews) {
         NSPopUpButton *popup = self.multiviewLayoutPopups[@(multiview.index)];
@@ -1910,12 +2020,7 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
         for (ATEMMultiviewWindowState *window in multiview.windows) {
             NSNumber *key = @(MultiviewControlTag(multiview.index, window.index));
             NSPopUpButton *sourcePopup = self.multiviewSourcePopups[key];
-            for (NSMenuItem *item in sourcePopup.itemArray) {
-                if ([item.representedObject longLongValue] == window.sourceID) {
-                    [sourcePopup selectItem:item];
-                    break;
-                }
-            }
+            SelectSourceItem(sourcePopup, window.sourceID, state.inputs);
             sourcePopup.enabled = state.isConnected && window.canRouteInput;
             sourcePopup.toolTip = window.canRouteInput
                 ? @"Select the source shown in this multiview window."
@@ -1951,15 +2056,183 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 {
     (void)sender;
     [self saveAddressForActiveSession];
-    if (self.state.isConnected)
-        [self.activeController disconnect];
-    else
+    BOOL wantsConnection = !(self.state.isConnected || self.state.isReconnecting);
+    // Remember the operator's intent so the next launch reconnects (or doesn't).
+    [NSUserDefaults.standardUserDefaults setBool:wantsConnection
+                                          forKey:[self autoConnectDefaultsKeyForSession:self.activeSessionIndex]];
+    if (wantsConnection)
         [self.activeController connectToAddress:self.addressField.stringValue];
+    else
+        [self.activeController disconnect];
+}
+
+- (NSString *)autoConnectDefaultsKeyForSession:(NSUInteger)index
+{
+    return [[self addressDefaultsKeyForSession:index] stringByAppendingString:@".autoConnect"];
+}
+
+/// Reconnects every session whose last state was "connected" by the operator. A saved
+/// address with no recorded intent also auto-connects. Skipped for demo and render runs.
+- (void)autoConnectSavedSessions
+{
+    for (NSString *argument in NSProcessInfo.processInfo.arguments)
+        if ([argument isEqualToString:@"--demo"] || [argument hasPrefix:@"--render"] || [argument isEqualToString:@"--self-test"])
+            return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    // Embedded, each Nexus tab owns one switcher on session 0; session 1 stays idle.
+    NSUInteger sessions = ATEM_CNTRL_EMBEDDED ? 1 : self.controllers.count;
+    for (NSUInteger index = 0; index < sessions; ++index) {
+        NSString *address = [self savedAddressForSession:index];
+        if (address.length == 0)
+            continue;
+        NSString *key = [self autoConnectDefaultsKeyForSession:index];
+        BOOL wanted = [defaults objectForKey:key] ? [defaults boolForKey:key] : YES;
+        if (wanted)
+            [self.controllers[index] connectToAddress:address];
+    }
+}
+
+/// The window this console's views are actually in. In Nexus the content view is
+/// hosted in Nexus's own window, not the one this controller created.
+- (NSWindow *)hostWindow
+{
+    return self.sessionSelector.window ?: self.window;
+}
+
+- (void)applySetupPressed:(id)sender
+{
+    (void)sender;
+    [self presentApplySetupPanel];
+}
+
+- (void)presentApplySetupPanel
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowedFileTypes = @[@"json"];
+    panel.message = @"Choose an ATEM setup file (atem-setup/1) to apply to this switcher.";
+    panel.prompt = @"Review";
+    __weak ControlSurfaceWindowController *weakSelf = self;
+    [panel beginSheetModalForWindow:[self hostWindow] completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK && panel.URL)
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf reviewSetupAtURL:panel.URL]; });
+    }];
+}
+
+- (void)reviewSetupAtURL:(NSURL *)url
+{
+    NSArray<NSString *> *problems = nil;
+    ATEMSetup *setup = [ATEMSetup setupWithJSONData:[NSData dataWithContentsOfURL:url] problems:&problems];
+    if (!setup) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.messageText = [NSString stringWithFormat:@"“%@” can't be applied.", url.lastPathComponent];
+        alert.informativeText = [problems componentsJoinedByString:@"\n"];
+        [alert beginSheetModalForWindow:[self hostWindow] completionHandler:nil];
+        return;
+    }
+    ATEMController *controller = self.activeController;
+    ATEMState *state = controller.latestState;
+    NSString *reviewedAddress = [controller.currentAddress copy];
+    BOOL liveTarget = reviewedAddress.length && (state.isConnected || state.isDemo);
+    BOOL addressMismatch = setup.address.length &&
+        ![setup.address.lowercaseString isEqualToString:reviewedAddress.lowercaseString];
+    if (!liveTarget || addressMismatch) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = @"Setup can’t be applied.";
+        alert.informativeText = !liveTarget
+            ? @"Connect to the intended switcher and review the setup again. Nothing was applied."
+            : [NSString stringWithFormat:@"This file targets %@, not %@. Nothing was applied.",
+               setup.address, reviewedAddress];
+        [alert addButtonWithTitle:@"OK"];
+        [alert beginSheetModalForWindow:[self hostWindow] completionHandler:nil];
+        return;
+    }
+    NSMutableArray<NSString *> *changes = [NSMutableArray array];
+    if (setup.videoMode.length)
+        [changes addObject:[NSString stringWithFormat:@"Video standard %@ (if different, every output re-syncs; not for use on air)", setup.videoMode]];
+    if (setup.labels.count)
+        [changes addObject:[NSString stringWithFormat:@"%lu labels", (unsigned long)setup.labels.count]];
+    if (setup.multiviews.count)
+        [changes addObject:[NSString stringWithFormat:@"%lu multiview settings", (unsigned long)setup.multiviews.count]];
+    if (setup.auxRoutes.count)
+        [changes addObject:[NSString stringWithFormat:@"%lu aux routes", (unsigned long)setup.auxRoutes.count]];
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.alertStyle = setup.videoMode.length ? NSAlertStyleCritical : NSAlertStyleWarning;
+    alert.messageText = [NSString stringWithFormat:@"Apply “%@” to %@ (%@)?", setup.name,
+                         state.productName.length ? state.productName : @"this switcher", reviewedAddress];
+    alert.informativeText = [NSString stringWithFormat:@"• %@", [changes componentsJoinedByString:@"\n• "]];
+    NSButton *apply = [alert addButtonWithTitle:@"Apply"];
+    NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
+    apply.keyEquivalent = @"";
+    cancel.keyEquivalent = @"\r";
+    __weak ControlSurfaceWindowController *weakSelf = self;
+    [alert beginSheetModalForWindow:[self hostWindow] completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertFirstButtonReturn)
+            return;
+        ControlSurfaceWindowController *windowController = weakSelf;
+        if (!windowController)
+            return;
+        if (windowController.activeController != controller) {
+            NSAlert *changed = [[NSAlert alloc] init];
+            changed.messageText = @"The selected switcher changed.";
+            changed.informativeText = @"Nothing was applied. Select the intended switcher and review the file again.";
+            [changed addButtonWithTitle:@"OK"];
+            [changed beginSheetModalForWindow:[windowController hostWindow] completionHandler:nil];
+            return;
+        }
+        [controller applySetup:setup reviewedAddress:reviewedAddress completion:^(ATEMSetupReport *report) {
+            [weakSelf showSetupReport:report];
+        }];
+    }];
+}
+
+- (void)showSetupReport:(ATEMSetupReport *)report
+{
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.alertStyle = report.succeeded ? NSAlertStyleInformational : NSAlertStyleWarning;
+    alert.messageText = [NSString stringWithFormat:@"“%@”: %@", report.setupName, report.summary];
+    alert.informativeText = report.succeeded ? @"Everything was read back from the switcher."
+                                             : @"Some items need attention; see the list.";
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 620, 260)];
+    scroll.hasVerticalScroller = YES;
+    NSTextView *text = [[NSTextView alloc] initWithFrame:scroll.bounds];
+    text.editable = NO;
+    text.font = [NSFont monospacedSystemFontOfSize:10.5 weight:NSFontWeightRegular];
+    text.string = report.detailText;
+    scroll.documentView = text;
+    alert.accessoryView = scroll;
+    [alert beginSheetModalForWindow:[self hostWindow] completionHandler:nil];
+}
+
+- (void)updateMixEffectSelector:(ATEMState *)state
+{
+    NSUInteger count = state.mixEffectCount;
+    self.mixEffectSelector.hidden = count <= 1;
+    if (count <= 1)
+        return;
+    if ((NSUInteger)self.mixEffectSelector.segmentCount != count) {
+        self.mixEffectSelector.segmentCount = (NSInteger)count;
+        for (NSUInteger index = 0; index < count; ++index) {
+            [self.mixEffectSelector setLabel:[NSString stringWithFormat:@"M/E %lu", (unsigned long)index + 1]
+                                  forSegment:(NSInteger)index];
+            [self.mixEffectSelector setWidth:58 forSegment:(NSInteger)index];
+        }
+    }
+    self.mixEffectSelector.selectedSegment = (NSInteger)state.activeMixEffectIndex;
+    self.mixEffectSelector.enabled = state.isConnected;
+}
+
+- (void)mixEffectChanged:(NSSegmentedControl *)sender
+{
+    if (sender.selectedSegment >= 0)
+        [self.activeController selectMixEffectBlock:(NSUInteger)sender.selectedSegment];
 }
 
 - (void)demoPressed:(id)sender
 {
     (void)sender;
+    [NSUserDefaults.standardUserDefaults setBool:NO
+                                          forKey:[self autoConnectDefaultsKeyForSession:self.activeSessionIndex]];
     [self.activeController enterDemoMode];
 }
 
@@ -1978,7 +2251,19 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
 - (void)cutPressed:(id)sender { (void)sender; [self.activeController performCut]; }
 - (void)autoPressed:(id)sender { (void)sender; [self.activeController performAutoTransition]; }
 - (void)ftbPressed:(id)sender { (void)sender; [self.activeController performFadeToBlack]; }
-- (void)tBarMoved:(NSSlider *)sender { [self.activeController setTransitionPosition:sender.doubleValue]; }
+- (void)tBarMoved:(NSSlider *)sender
+{
+    // One gesture, one transition: once the bar reaches the end the transition is done,
+    // and further movement before mouse-up must not start another one back.
+    BOOL mouseDown = ([NSEvent pressedMouseButtons] & 1) != 0;
+    if (!mouseDown)
+        self.tBarLatched = NO;
+    if (self.tBarLatched)
+        return;
+    if (sender.doubleValue >= 0.999 && mouseDown)
+        self.tBarLatched = YES;
+    [self.activeController setTransitionPosition:sender.doubleValue];
+}
 
 - (void)stylePressed:(ATEMControlButton *)sender
 {
@@ -2141,8 +2426,12 @@ static NSUInteger MultiviewWindowFromTag(NSInteger tag)
     alert.informativeText = @"Every switcher output re-syncs. Program, preview, multiview and any downstream "
                              "recorder or streaming encoder will drop for several seconds, and inputs running a "
                              "different standard will go to black until they are re-locked. Do not do this on air.";
-    [alert addButtonWithTitle:@"Change Standard"];
-    [alert addButtonWithTitle:@"Cancel"];
+    // Cancel is the default (Return) button: a stray Return must not re-sync every output.
+    NSButton *change = [alert addButtonWithTitle:@"Change Standard"];
+    NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
+    change.keyEquivalent = @"";
+    cancel.keyEquivalent = @"\r";
+    change.hasDestructiveAction = YES;
     if ([alert runModal] != NSAlertFirstButtonReturn)
         return;
 
