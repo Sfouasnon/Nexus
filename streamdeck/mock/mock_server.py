@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import importlib.util
 import json
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -47,15 +49,30 @@ def load_topo(topology_dir: Path):
     spec.loader.exec_module(topo)
 
     json_root = topology_dir / "json"
+    topo.read_log = {}      # rel path -> bytes, for the show file's revision
 
     def load_json_mirror(p):
-        rel = Path(p).resolve().relative_to(Path(topo.ROOT).resolve())
-        target = json_root / rel.with_suffix(".json")
-        with open(target) as f:
-            return json.load(f) or {}
+        rel = Path(p).resolve().relative_to(Path(topo.ROOT).resolve()).with_suffix(".json")
+        data = (json_root / rel).read_bytes()
+        topo.read_log[rel.as_posix()] = data
+        return json.loads(data) or {}
 
     topo.load_yaml = load_json_mirror
     return topo
+
+
+def file_revision(files: dict[str, bytes]) -> str:
+    """Same rule as Swift's TopologyReadLog.revision: sha256 over path + bytes, in path order."""
+    h = hashlib.sha256()
+    for rel in sorted(files):
+        h.update((rel + "\n").encode())
+        h.update(files[rel])
+        h.update(b"\n")
+    return "sha256:" + h.hexdigest()[:16]
+
+
+def iso_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def device_of(resource: str) -> str:
@@ -75,6 +92,8 @@ class Plant:
         self.favorites: dict[str, dict[int, dict]] = {}   # project -> slot -> favourite
         self.revision = 0
         self.route_seq = 0
+        self.live = False            # "show is live" (Nexus-Space #8); survives project switches
+        self.live_since = None
         self.on_change = lambda: None
         self.load(project)
 
@@ -87,9 +106,13 @@ class Plant:
         path = self.dir / "projects" / f"{project}.yaml"
         if not (self.dir / "json" / "projects" / f"{project}.json").exists():
             raise ValueError(f"no project {project} in {self.dir / 'json' / 'projects'}")
+        self.t.read_log.clear()
         self.topo = self.t.load_project(path)
-        with open(self.dir / "json" / "projects" / f"{project}.json") as f:
-            self.raw = json.load(f)
+        with open(self.dir / "json" / "projects" / f"{project}.json", "rb") as f:
+            data = f.read()
+        self.raw = json.loads(data)
+        self.t.read_log[f"projects/{project}.json"] = data
+        self.file_revision = file_revision(self.t.read_log)
         self.project = project
         self.reset()
 
@@ -171,8 +194,11 @@ class Plant:
                           "reason": reason})
         favs = [{"slot": slot, **fav} for slot, fav in sorted(self.favorites.get(self.project, {}).items())]
         return {"revision": self.revision,
-                "project": {"id": self.project, "label": self.raw.get("label", self.project)},
+                "project": {"id": self.project, "label": self.raw.get("label", self.project),
+                            "fileRevision": self.file_revision},
                 "online": True,
+                "live": self.live,
+                "liveSince": self.live_since,
                 "sources": self.sources(),
                 "groups": list(dict.fromkeys(s["group"] for s in self.topo.sources.values())),
                 "destinations": dests,
@@ -272,6 +298,12 @@ class Plant:
         self.changed()
         return None
 
+    def set_live(self, on: bool):
+        if on != self.live:
+            self.live = on
+            self.live_since = iso_now() if on else None
+            self.changed()
+
     def changed(self):
         self.revision += 1
         self.on_change()
@@ -358,6 +390,11 @@ class Server:
         p = self.plant
         if kind == "ping":
             return ack()
+        if kind == "show.live":
+            if not isinstance(msg.get("on"), bool):
+                return invalid("show.live needs on: true or false")
+            p.set_live(msg["on"])
+            return ack()
         if kind == "route":
             source, dest, looks = msg.get("source"), msg.get("destination"), msg.get("looks", [])
             if not isinstance(source, str) or not isinstance(dest, str) or not isinstance(looks, list):
@@ -421,6 +458,7 @@ HELP = """mock controls:
   record <dest> on|off        e.g. record hd1.in1 on
   drift <dest> <source>       e.g. drift cart.vh.out3 camB
   offline <device> on|off     e.g. offline atem1 on
+  live on|off                 show is live (CompanionRouting must not rebuild buttons)
   route <source> <dest> [look ...] [steal]
   reset                       clear all routes
   status                      list destinations with a route or a non-ok state
@@ -446,6 +484,9 @@ def terminal_command(server: Server, line: str):
             server.mock("offline", {"device": args[0], "on": (args[1:] or ["on"])[0] == "on"})
         elif cmd == "reset":
             server.mock("reset", {})
+        elif cmd == "live":
+            p.set_live((args or ["on"])[0] == "on")
+            print(f"show is {'LIVE' if p.live else 'not live'}")
         elif cmd == "route":
             steal = "steal" in args[2:]
             looks = [a for a in args[2:] if a != "steal"]

@@ -213,6 +213,39 @@ func runSurfaceTests(loader: TopologyLoader, topoDir: URL, check: (Bool, String)
         let text = SurfaceEngine.encode(engine.snapshotMessage())
         check(text.contains("\"reason\":null") && text.contains("\"type\":\"snapshot\""), "engine: snapshot encodes nil as null")
         check(changes > 0, "engine: change callbacks fire")
+
+        // Show file revision and "show is live" (Nexus-Space #8).
+        func project() -> [String: Any] { engine.snapshot()["project"] as? [String: Any] ?? [:] }
+        let rev3 = project()["fileRevision"] as? String ?? ""
+        check(rev3.hasPrefix("sha256:") && rev3.count == 23, "engine: fileRevision is sha256:<16 hex>")
+        // Same rule as streamdeck/mock/mock_server.py file_revision(); update with the JSON mirror.
+        check(rev3 == "sha256:5c1cbfb64e44f802", "engine: fileRevision matches the Python mock's (got \(rev3))")
+        try engine.load(project: "example-3cam")
+        check(project()["fileRevision"] as? String == rev3, "engine: same files give the same fileRevision")
+        try engine.load(project: "hercules-rebuild")
+        check(project()["fileRevision"] as? String != rev3, "engine: another project has another fileRevision")
+        check(engine.snapshot()["live"] as? Bool == false && (engine.snapshot()["liveSince"] as? String) == nil,
+              "engine: not live by default, liveSince null")
+        var saved: [Bool] = []
+        engine.onLiveChanged = { on, _ in saved.append(on) }
+        let before = engine.revision
+        check(send(["type": "show.live", "id": "lv", "on": true])["ok"] as? Bool == true, "engine: show.live acked")
+        check(engine.snapshot()["live"] as? Bool == true && engine.snapshot()["liveSince"] is String,
+              "engine: live with a start time")
+        check(engine.revision > before && saved == [true], "engine: going live is a change and is persisted")
+        check(logLines.last?.contains("\"type\":\"show.live\"") == true, "engine: show.live logged")
+        _ = send(["type": "show.live", "id": "lv2", "on": true])
+        check(saved == [true], "engine: repeating show.live changes nothing")
+        let badLive = send(["type": "show.live", "id": "lv3", "on": "yes"])
+        check((badLive["refusal"] as? [String: Any])?["code"] as? String == "invalid", "engine: show.live needs a bool")
+        try engine.load(project: "example-3cam")
+        check(engine.live, "engine: live survives a project switch")
+        engine.unload()
+        let empty = engine.snapshot()
+        check(empty["live"] as? Bool == true && (empty["project"] as? [String: Any])?["fileRevision"] is NSNull,
+              "engine: no project keeps live, fileRevision null")
+        check(send(["type": "show.live", "id": "lv4", "on": false])["ok"] as? Bool == true && !engine.live
+              && saved == [true, false], "engine: show.live works with no project loaded")
     } catch {
         check(false, "surface engine: \(error)")
     }

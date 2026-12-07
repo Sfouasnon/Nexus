@@ -55,8 +55,12 @@ export type SalvoInfo = {
 
 export type Snapshot = {
 	revision: number;
-	project: { id: string; label: string };
+	/** fileRevision: opaque id of the loaded show file's bytes; null with no project. */
+	project: { id: string; label: string; fileRevision?: string | null };
 	online: boolean;
+	/** "Show is live": CompanionRouting must not regenerate buttons. Optional for older servers. */
+	live?: boolean;
+	liveSince?: string | null;
 	sources: SourceInfo[];
 	groups: string[];
 	destinations: DestinationInfo[];

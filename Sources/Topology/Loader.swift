@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // Port of topo.py's loader: extends-merge of workstations, namespacing by alias
@@ -7,16 +8,43 @@ struct TopologyLoadError: Error, CustomStringConvertible {
     var description: String
 }
 
+/// Records every file a loader reads, so the show file's revision covers the project and
+/// every workstation and library file it pulls in.
+final class TopologyReadLog {
+    private(set) var files: [String: Data] = [:]
+
+    func record(_ rel: String, _ data: Data) { files[rel] = data }
+
+    /// Opaque, stable id of exactly these bytes: "sha256:" + 16 hex digits over each file's
+    /// relative path and contents, in path order. Changes whenever any file read changes.
+    var revision: String {
+        var h = SHA256()
+        for rel in files.keys.sorted() {
+            h.update(data: Data((rel + "\n").utf8))
+            h.update(data: files[rel]!)
+            h.update(data: Data("\n".utf8))
+        }
+        return "sha256:" + h.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 struct TopologyLoader {
     /// The `Topology/json` folder: library/, workstations/, projects/.
     var root: URL
+    /// When set, every file read is recorded (SurfaceEngine uses it for `fileRevision`).
+    var readLog: TopologyReadLog?
 
-    init(root: URL) { self.root = root }
+    init(root: URL, readLog: TopologyReadLog? = nil) {
+        self.root = root
+        self.readLog = readLog
+    }
 
     func loadJSON(_ rel: String) throws -> JSONValue {
         let url = root.appendingPathComponent(rel)
         do {
-            return try OrderedJSON.parse(contentsOf: url)
+            let data = try Data(contentsOf: url)
+            readLog?.record(rel, data)
+            return try OrderedJSON.parse(data)
         } catch let e as JSONParseError {
             throw TopologyLoadError(description: "\(rel): \(e)")
         } catch {

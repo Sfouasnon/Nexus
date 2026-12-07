@@ -46,8 +46,10 @@ Guessing at a changed wire format risks routing the wrong picture.
 ```json
 {"type":"snapshot","snapshot":{
   "revision": 17,
-  "project": {"id":"hercules-rebuild","label":"Hercules 4D ..."},
+  "project": {"id":"hercules-rebuild","label":"Hercules 4D ...","fileRevision":"sha256:3f9c0a1b7e2d4c55"},
   "online": true,
+  "live": false,
+  "liveSince": null,
   "sources": [
     {"id":"kx01","name":"AA Cam","group":"array"},
     {"id":"atem1.mv1","name":"ATEM1 Multi 1","group":"multiviews"}
@@ -77,7 +79,10 @@ Field rules:
 | Field | Rule |
 |---|---|
 | `revision` | Increases by 1 per snapshot within one server run. |
+| `project.fileRevision` | Opaque id of the loaded show file: `sha256:` + 16 hex digits over the project file and every workstation and library file it pulls in (the JSON mirror). Changes whenever any of those files changes and Nexus reloads; equal strings mean the same files. `null` with no project. Compare for equality only; never parse it. |
 | `online` | `false` while the plant can't be driven at all (no project loaded, engine stopped). Every key draws offline. |
+| `live` | "Show is live", set by the operator. While `true`, CompanionRouting must not regenerate or re-push buttons; it waits for `false`. Changes no routing in Nexus. Kept across a project switch and a Nexus relaunch. Clients that predate it treat a missing field as `false`. |
+| `liveSince` | ISO 8601 UTC time the show went live, or `null` while not live. |
 | `sources` | In **display order**. The server decides the order; clients never sort. |
 | `groups` | Every group used by `sources`, in display order. |
 | `destinations[].source` | Logical source id currently on that destination, from readback. `null` if nothing known. |
@@ -184,6 +189,17 @@ favourite's fields.
 ```json
 {"type":"favorite.clear","id":"12","slot":0}
 ```
+
+### `show.live`
+
+```json
+{"type":"show.live","id":"14","on":true}
+```
+
+Sets or clears "show is live" (§3 `live`). Acked with `ok:true`, also with no project loaded;
+`on` that isn't a boolean is `invalid`. Repeating the current value changes nothing. The
+operator normally sets it from Nexus's Surface menu (**Show Is Live**); the command lets a
+"go live" key do the same. CompanionRouting reads the flag and should not send it.
 
 ### `ping`
 
