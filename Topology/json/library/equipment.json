@@ -1,0 +1,93 @@
+{
+  "schema": "nexus-topology/0.1",
+  "models": {
+    "bmd.videohub.40x40.12g": {
+      "vendor": "Blackmagic Design",
+      "driver": "videohub",
+      "behaviour": "matrix",
+      "inputs": 40,
+      "outputs": 40,
+      "locks": "per_ip"
+    },
+    "bmd.videohub.20x20.12g": {
+      "vendor": "Blackmagic Design",
+      "driver": "videohub",
+      "behaviour": "matrix",
+      "inputs": 20,
+      "outputs": 20,
+      "locks": "per_ip"
+    },
+    "bmd.atem.constellation.8k.uhd": {
+      "vendor": "Blackmagic Design",
+      "driver": "atem",
+      "inputs": 40,
+      "selectors": {
+        "prefix": "aux",
+        "count": 24
+      },
+      "composites": {
+        "prefix": "mv",
+        "count": 4,
+        "windows": 16
+      },
+      "internal_sources": {
+        "program": {
+          "id": 10010,
+          "label": "Program"
+        },
+        "preview": {
+          "id": 10011,
+          "label": "Preview"
+        },
+        "clean1": {
+          "id": 7001,
+          "label": "Clean Feed 1"
+        },
+        "clean2": {
+          "id": 7002,
+          "label": "Clean Feed 2"
+        }
+      },
+      "notes": "Processor, not a patch cable -- aux carries switcher audio, input is re-synced."
+    },
+    "bmd.hyperdeck.extreme.8k": {
+      "vendor": "Blackmagic Design",
+      "driver": "hyperdeck",
+      "behaviour": "sink",
+      "inputs": 1,
+      "protect_when": "recording"
+    },
+    "red.komodo-x": {
+      "vendor": "RED",
+      "driver": "rcp2",
+      "behaviour": "source",
+      "outputs": 1
+    },
+    "generic.witcam": {
+      "behaviour": "source",
+      "outputs": 1
+    },
+    "lut.box": {
+      "behaviour": "transform",
+      "transform": "lut",
+      "pairs": 1
+    },
+    "decimator.md-hx": {
+      "behaviour": "transform",
+      "transform": "downconvert_1080",
+      "pairs": 1
+    },
+    "sdi.da.1x4": {
+      "behaviour": "passthru",
+      "fanout": 4
+    },
+    "monitor": {
+      "behaviour": "sink",
+      "inputs": 1
+    },
+    "patch.point": {
+      "behaviour": "passthru",
+      "pairs": 1
+    }
+  }
+}

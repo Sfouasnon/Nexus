@@ -1,0 +1,88 @@
+# Smart Cart 40x40 -- the shared standard behind the Technoprops, SCM1 and DTSv2 sheets.
+# Everything here is identical across the three sheets. Per-cart differences
+# (inputs 25-40, outputs 31-40) live in the variant files that extend this one.
+#
+# Source: "<cart> Smart Cart 40 x 40 Videohub Configuration - Standardized.xlsx", Sheet1.
+# "Verified working?" in those sheets is documentation state; it is NOT live verification.
+
+workstation: smartcart-40
+devices:
+  vh:        {model: bmd.videohub.40x40.12g, label: Smart Videohub 40x40}
+  lutbox_a:  {model: lut.box, look: cart, label: Cart LUT box A}     # sheet's "Int Lut" = LUT box inside the cart
+  lutbox_b:  {model: lut.box, look: cart, label: Cart LUT box B}
+  lutbox_c:  {model: lut.box, look: cart, label: Cart LUT box C}
+  decim_a:   {model: decimator.md-hx, label: Decimator A}
+  decim_b:   {model: decimator.md-hx, label: Decimator B}
+  decim_c:   {model: decimator.md-hx, label: Decimator C}
+
+# Fixed internal cabling of the cart (declared from the sheets; not cable-verified).
+wires:
+  - {from: vh.out22, to: lutbox_a.in1}
+  - {from: vh.out23, to: lutbox_b.in1}
+  - {from: vh.out24, to: lutbox_c.in1}
+  - {from: lutbox_a.out1, to: vh.in7}
+  - {from: lutbox_b.out1, to: vh.in8}
+  - {from: lutbox_c.out1, to: vh.in9}
+  - {from: vh.out28, to: decim_a.in1}
+  - {from: vh.out29, to: decim_b.in1}
+  - {from: vh.out30, to: decim_c.in1}
+  - {from: decim_a.out1, to: vh.in13}
+  - {from: decim_b.out1, to: vh.in14}
+  - {from: decim_c.out1, to: vh.in15}
+
+# Insert points: a send/return pair whose processor the PROJECT supplies (e.g. a DIT LUT box).
+# If a project doesn't fill the slot, the resolver treats the pair as unavailable.
+inserts:
+  ext_lut_a: {send: vh.out25, return: vh.in10, transform: lut, label: A Ext LUT}
+  ext_lut_b: {send: vh.out26, return: vh.in11, transform: lut, label: B Ext LUT}
+  ext_lut_c: {send: vh.out27, return: vh.in12, transform: lut, label: C Ext LUT}
+
+# What arrives on each input. `slot` = a role the project binds to a real thing.
+inputs:
+  vh.in1:  {label: A 5OC,  slot: cam.A, ingress: 5OC, res: 2160p}
+  vh.in2:  {label: B 5OC,  slot: cam.B, ingress: 5OC, res: 2160p}
+  vh.in3:  {label: C 5OC,  slot: cam.C, ingress: 5OC, res: 2160p}
+  vh.in4:  {label: A 7OC,  slot: cam.A, ingress: 7OC, res: 2160p}
+  vh.in5:  {label: B 7OC,  slot: cam.B, ingress: 7OC, res: 2160p}
+  vh.in6:  {label: C 7OC,  slot: cam.C, ingress: 7OC, res: 2160p}
+  vh.in16: {label: Demo,         slot: demo,       res: 2160p, note: laptop HDMI->SDI}
+  vh.in17: {label: A Dirty,      slot: dirty.A,    res: 1080p, note: from DIT or VTR}
+  vh.in18: {label: B Dirty,      slot: dirty.B,    res: 1080p}
+  vh.in19: {label: C Dirty,      slot: dirty.C,    res: 1080p}
+  vh.in20: {label: Op Multiview, slot: machine.op_multiview, res: 2160p}
+  vh.in21: {label: Quad View,    slot: machine.quad,         res: 2160p}
+  vh.in22: {label: Simul Helios, slot: machine.helios,       res: 1080p}
+  vh.in23: {label: Simul UE,     slot: machine.ue,           res: 1080p}
+  vh.in24: {label: Ref Stills,   slot: dit.stills,           res: 1080p}
+
+# Where pictures can end up. `kind` drives which Stream Deck views show them.
+destinations:
+  vh.out1:  {label: Top Left,           kind: monitor}     # "LG Left" on DTSv2
+  vh.out2:  {label: Top Right,          kind: monitor}     # "LG Right (or Eizo)"
+  vh.out3:  {label: TV Logic 1,         kind: monitor, scopes: true}
+  vh.out4:  {label: TV Logic 2,         kind: monitor, scopes: true}
+  vh.out5:  {label: TV Logic 3,         kind: monitor, scopes: true}
+  vh.out6:  {label: Bottom Left Eizo,   kind: monitor}
+  vh.out7:  {label: Bottom Right Eizo,  kind: monitor}
+  vh.out8:  {label: Addl 1,             kind: monitor, patch: true}
+  vh.out9:  {label: Addl 2,             kind: monitor, patch: true}
+  vh.out10: {label: A 4K,    kind: patch}
+  vh.out11: {label: B 4K,    kind: patch}
+  vh.out12: {label: C 4K,    kind: patch}
+  vh.out13: {label: A 4K 2,  kind: patch}
+  vh.out14: {label: B 4K 2,  kind: patch}
+  vh.out15: {label: C 4K 2,  kind: patch}
+  vh.out16: {label: A Dirty, kind: patch}
+  vh.out17: {label: B Dirty, kind: patch}
+  vh.out18: {label: C Dirty, kind: patch}
+  vh.out19: {label: A 1080,  kind: patch}
+  vh.out20: {label: B 1080,  kind: patch}
+  vh.out21: {label: C 1080,  kind: patch}
+
+# Named presets the sheets describe as Stream Deck pages, expressed as intents
+# instead of crosspoints. The resolver turns them into routes for whatever
+# project is loaded.
+look_modes:
+  cam_lut:  {label: LUT from Cam,  route: "cam.{role} -> decim_{role}"}
+  int_lut:  {label: Internal LUT,  route: "cam.{role} -> lutbox_{role} -> decim_{role}"}
+  ext_lut:  {label: External LUT,  route: "cam.{role} -> ext_lut_{role} -> decim_{role}"}

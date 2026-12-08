@@ -50,8 +50,12 @@ final class RouterSession: Identifiable {
         name = defaults.string(forKey: "name") ?? "Videohub \(number)"
         // First use waits for an explicit Connect; persisted reconnect preferences are honored.
         defaults.register(defaults: ["videohub.reconnectAutomatically": false, "control.port": 5399 + number])
+        // `videohub.port` (default 9990) lets a test point a tab at a mock router on another
+        // port; Blackmagic's own Videohub server can hold 9990 on this Mac.
+        let port = defaults.integer(forKey: "videohub.port")
         store = RouterStore(defaults: defaults, customizationStore: customizations,
-                            salvoStore: salvos, demoPortCount: demo ? 16 : nil)
+                            salvoStore: salvos, demoPortCount: demo ? 16 : nil,
+                            connectionPort: (1...65535).contains(port) ? UInt16(port) : 9990)
         bridge = ControlBridge(store: store, defaults: defaults)
         store.start()
         if !demo { bridge.start() }
@@ -136,6 +140,7 @@ final class Workspace {
             atems.remove(at: index)
             clearDefaults(suite: "com.local.nexus-control.atem.\(id)")
             UserDefaults.standard.removeObject(forKey: "nexus.atem.\(id).0.address")
+            UserDefaults.standard.removeObject(forKey: "nexus.atem.\(id).0.address.autoConnect")
             UserDefaults.standard.removeObject(forKey: "nexus.atem.\(id).1.address")
             UserDefaults.standard.set(atems.map(\.id), forKey: "nexus.atems")
         } else if let id = selection.removingPrefix("videohub:"),
@@ -404,6 +409,8 @@ struct NexusSurface: View {
 final class NexusApp: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var workspace: Workspace!
+    private var surface: SurfaceController!
+    private let surfaceMenu = NSMenu(title: "Surface")
     static func main() {
         let app = NSApplication.shared
         let delegate = NexusApp()
@@ -423,7 +430,13 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         window.contentView = NSHostingView(rootView: NexusSurface(workspace: workspace, window: window))
         window.center()
         window.setFrameAutosaveName("Nexus.Main")
+        surface = SurfaceController(workspace: workspace)
+        surface.onStatusChange = { [weak self] in self?.rebuildSurfaceMenu() }
         installMenu()
+        // Topology surface v2 stays off unless asked for: Surface menu or --surface-v2 <project>.
+        if let i = args.firstIndex(of: "--surface-v2"), args.indices.contains(i + 1) {
+            startSurface(args[i + 1])
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let i = args.firstIndex(of: "--preview-tab"), args.indices.contains(i + 1) {
@@ -452,10 +465,64 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.submenu?.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
+        let surfaceItem = NSMenuItem(); main.addItem(surfaceItem); surfaceItem.submenu = surfaceMenu
+        rebuildSurfaceMenu()
         NSApp.mainMenu = main
+    }
+    private func rebuildSurfaceMenu() {
+        surfaceMenu.removeAllItems()
+        let status = NSMenuItem(title: surface.statusText, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        surfaceMenu.addItem(status)
+        for line in surface.mapping {
+            let item = NSMenuItem(title: "   " + line, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            surfaceMenu.addItem(item)
+        }
+        surfaceMenu.addItem(.separator())
+        for project in surface.availableProjects {
+            let item = NSMenuItem(title: "Start Stream Deck v2: \(project)", action: #selector(startSurfaceItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = project
+            item.state = surface.projectID == project ? .on : .off
+            surfaceMenu.addItem(item)
+        }
+        let stop = NSMenuItem(title: "Stop Stream Deck v2", action: #selector(stopSurface), keyEquivalent: "")
+        stop.target = self
+        stop.isEnabled = surface.isRunning
+        surfaceMenu.addItem(stop)
+        surfaceMenu.addItem(.separator())
+        let live = NSMenuItem(title: "Show Is Live", action: #selector(toggleShowLive), keyEquivalent: "")
+        live.target = self
+        live.isEnabled = surface.isRunning
+        live.state = surface.isLive ? .on : .off
+        live.toolTip = "Tells CompanionRouting not to regenerate buttons. Changes no routing."
+        surfaceMenu.addItem(live)
+        let log = NSMenuItem(title: "Show Route Log", action: #selector(showRouteLog), keyEquivalent: "")
+        log.target = self
+        surfaceMenu.addItem(log)
+    }
+    @objc private func startSurfaceItem(_ sender: NSMenuItem) {
+        if let project = sender.representedObject as? String { startSurface(project) }
+    }
+    private func startSurface(_ project: String) {
+        do {
+            try surface.start(project: project)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't start Stream Deck v2"
+            alert.informativeText = "\(project): \(error)\nTopology folder: \(SurfaceController.topologyDir().path)"
+            alert.runModal()
+        }
+    }
+    @objc private func stopSurface() { surface.stop() }
+    @objc private func toggleShowLive() { surface.setLive(!surface.isLive) }
+    @objc private func showRouteLog() {
+        NSWorkspace.shared.activateFileViewerSelecting([SurfaceController.supportDir.appendingPathComponent("route-log.jsonl")])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
+        surface?.stop()
         for atem in workspace.atems { atem.bridge.shutdown() }
         for router in workspace.routers { router.store.disconnect() }
         for deck in workspace.hyperdecks { deck.disconnect() }

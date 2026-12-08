@@ -1,0 +1,30 @@
+# A conventional 3-camera show on the DTSv2 cart -- no ATEM, no array.
+# Same engine, same Stream Deck views; only this file differs from Hercules.
+project: example-3cam
+label: Example 3-camera narrative
+
+workstations:
+  cart: {use: smartcart-40.dtsv2, host: 192.168.10.50}
+
+sources:
+  camA: {name: A Cam, group: cameras, model: generic.witcam}
+  camB: {name: B Cam, group: cameras, model: generic.witcam}
+  camC: {name: C Cam, group: cameras, model: generic.witcam}
+
+devices:
+  dit_lut_a: {model: lut.box, look: dit, label: DIT LUT A}
+
+# Bind the cart's role slots to real things. A comes in on 5OC, B and C on 7OC.
+wires:
+  - {from: camA.out1, to: cart.vh.in1, replaces: A 5OC}
+  - {from: camB.out1, to: cart.vh.in5, replaces: B 7OC}
+  - {from: camC.out1, to: cart.vh.in6, replaces: C 7OC}
+
+# Fill the A external-LUT insert with the DIT's box. B and C stay empty,
+# so "B Cam, external LUT" is reported as unavailable instead of mis-routing.
+fill_inserts:
+  cart.ext_lut_a: dit_lut_a
+
+views:
+  tvlogic_1: {destination: cart.vh.out3, label: TV Logic 1, groups: [cameras], looks: [cam, lut:cart, lut:dit]}
+  top_left:  {destination: cart.vh.out1, label: Top Left,   groups: [cameras]}

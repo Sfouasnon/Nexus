@@ -60,5 +60,38 @@
     ATEMState *state = self.controllers[session].latestState;
     return state.isDemo ? @"Demo" : state.isConnected ? @"Connected" : state.isConnecting ? @"Connecting" : @"Offline";
 }
-- (void)shutdown { [(ColorWindowController *)self.panels[@"color"] shutdown]; for (ATEMController *controller in self.controllers) [controller disconnect]; }
+- (BOOL)isOnline:(NSUInteger)session {
+    ATEMState *state = self.controllers[session].latestState;
+    return state.isDemo || state.isConnected;
+}
+- (NSString *)switcherAddress:(NSUInteger)session { return self.controllers[session].currentAddress ?: @""; }
+- (NSInteger)auxCount:(NSUInteger)session { return (NSInteger)self.controllers[session].latestState.auxOutputs.count; }
+- (int64_t)auxSource:(NSUInteger)aux session:(NSUInteger)session {
+    for (ATEMAuxState *state in self.controllers[session].latestState.auxOutputs)
+        if (state.index == aux) return state.sourceID;
+    return -1;
+}
+- (void)setAux:(NSUInteger)aux source:(int64_t)source session:(NSUInteger)session {
+    [self.controllers[session] setAuxOutput:aux source:source];
+}
+- (void)presentApplySetupPanel:(NSUInteger)session {
+    ControlSurfaceWindowController *console = (ControlSurfaceWindowController *)self.panels[@"switcher"];
+    [console selectSessionIndex:session];
+    [console presentApplySetupPanel];
+}
+- (void)applySetupJSON:(NSData *)json session:(NSUInteger)session
+            completion:(void (^)(BOOL, NSString *, NSString *))completion {
+    NSArray<NSString *> *problems = nil;
+    ATEMSetup *setup = [ATEMSetup setupWithJSONData:json problems:&problems];
+    if (!setup) {
+        completion(NO, @"The setup file has problems; nothing was sent.", [problems componentsJoinedByString:@"\n"]);
+        return;
+    }
+    [self.controllers[session] applySetup:setup completion:^(ATEMSetupReport *report) {
+        completion(report.succeeded, report.summary, report.detailText);
+    }];
+}
+// shutdown (not disconnect): stops reconnect timers, releases the address claim and joins
+// the control queue, so a removed tab can't keep an ATEM connection slot.
+- (void)shutdown { [(ColorWindowController *)self.panels[@"color"] shutdown]; for (ATEMController *controller in self.controllers) [controller shutdown]; }
 @end

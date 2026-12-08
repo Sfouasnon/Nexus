@@ -1,0 +1,753 @@
+#!/usr/bin/env python3
+"""Nexus topology prototype: load, validate, and resolve routes.
+
+Reference implementation for the Swift engine. No hardware I/O: it plans
+device commands against a simulated live state.
+
+    python3 topo.py validate projects/hercules.yaml
+    python3 topo.py validate projects/hercules.yaml --cameras 42
+    python3 topo.py demo
+    python3 topo.py loadtest projects/hercules-rebuild.yaml
+    python3 topo.py tojson      # YAML -> json/ for the Swift loader
+    python3 topo.py golden      # reference outputs -> golden/ for Swift tests
+"""
+from __future__ import annotations
+
+import argparse
+import heapq
+import itertools
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent
+PORT_RE = re.compile(r"^(?P<dev>.+)\.(?P<kind>in|out|aux|mv|int)(?P<num>\d+)$")
+
+
+# --------------------------------------------------------------------------- load
+
+def load_yaml(path: Path) -> dict:
+    with open(path) as f:
+        return yaml.safe_load(f) or {}
+
+
+def load_workstation(name: str) -> dict:
+    """Load a workstation, merging its `extends` chain (child wins per port)."""
+    data = load_yaml(ROOT / "workstations" / f"{name}.yaml")
+    base_name = data.get("extends")
+    if not base_name:
+        return data
+    base = load_workstation(base_name)
+    merged = dict(base)
+    for key in ("devices", "inputs", "destinations", "inserts", "look_modes"):
+        merged[key] = {**base.get(key, {}), **data.get(key, {})}
+    merged["wires"] = base.get("wires", []) + data.get("wires", [])
+    for key in ("uncabled_inputs", "spare_inputs", "spare_outputs"):
+        if key in data:
+            merged[key] = data[key]
+    merged["workstation"] = data["workstation"]
+    return merged
+
+
+def bank_name(n: int, size: int) -> tuple[str, str]:
+    return chr(ord("A") + (n - 1) // size), chr(ord("A") + (n - 1) % size)
+
+
+@dataclass
+class Device:
+    id: str
+    model: str
+    spec: dict
+    label: str
+    host: str | None = None
+    look: str | None = None      # e.g. cart / dit -- qualifies a transform tag
+
+    @property
+    def tag(self):
+        t = self.spec.get("transform")
+        return f"{t}:{self.look}" if t and self.look else t
+
+
+@dataclass
+class Wire:
+    src: str      # an output-type port
+    dst: str      # an input-type port
+    evidence: str = "declared"
+    replaces: str | None = None
+
+
+@dataclass
+class Topology:
+    project: str
+    devices: dict[str, Device] = field(default_factory=dict)
+    wires: list[Wire] = field(default_factory=list)
+    sources: dict[str, dict] = field(default_factory=dict)   # logical source id -> {port, name, group}
+    destinations: dict[str, dict] = field(default_factory=dict)
+    inputs_meta: dict[str, dict] = field(default_factory=dict)
+    inserts: dict[str, dict] = field(default_factory=dict)
+    views: dict[str, dict] = field(default_factory=dict)
+    issues: list[tuple[str, str]] = field(default_factory=list)
+    pinned: dict[str, str] = field(default_factory=dict)       # resource -> the only source allowed on it
+
+    def warn(self, msg): self.issues.append(("WARN", msg))
+    def error(self, msg): self.issues.append(("ERROR", msg))
+
+
+def load_project(path: Path, camera_count: int | None = None) -> Topology:
+    lib = load_yaml(ROOT / "library" / "equipment.yaml")["models"]
+    proj = load_yaml(path)
+    topo = Topology(project=proj["project"])
+
+    def add_device(dev_id, model, label=None, host=None, look=None):
+        if model not in lib:
+            topo.error(f"{dev_id}: unknown model {model}")
+            spec = {}
+        else:
+            spec = lib[model]
+        topo.devices[dev_id] = Device(dev_id, model, spec, label or dev_id, host, look)
+
+    # Workstations are namespaced by their alias in the project: cart.vh, cart.lutbox_a ...
+    for alias, ws_ref in (proj.get("workstations") or {}).items():
+        ws = load_workstation(ws_ref["use"])
+        pre = f"{alias}."
+        for dev_id, d in ws.get("devices", {}).items():
+            add_device(pre + dev_id, d["model"], d.get("label"),
+                       ws_ref.get("host") if dev_id == "vh" else None, d.get("look"))
+        for w in ws.get("wires", []):
+            topo.wires.append(Wire(pre + w["from"], pre + w["to"], "workstation"))
+        for port, meta in ws.get("inputs", {}).items():
+            topo.inputs_meta[pre + port] = meta
+        for port, meta in ws.get("destinations", {}).items():
+            topo.destinations[pre + port] = {**meta, "label": meta["label"]}
+        for ins_id, ins in ws.get("inserts", {}).items():
+            topo.inserts[pre + ins_id] = {**ins, "send": pre + ins["send"],
+                                         "return": pre + ins["return"], "filled_by": None}
+
+    for dev_id, d in (proj.get("devices") or {}).items():
+        add_device(dev_id, d["model"], d.get("label"), d.get("host"), d.get("look"))
+
+    cams = proj.get("cameras")
+    if cams:
+        count = camera_count or cams["count"]
+        for n in range(1, count + 1):
+            dev_id = cams["id"].format(n=n)
+            bank, pos = bank_name(n, cams.get("bank_size", 4))
+            name = cams["name"].format(bank=bank, pos=pos, n=n)
+            add_device(dev_id, cams["model"], name)
+            topo.sources[dev_id] = {"port": f"{dev_id}.out1", "name": name,
+                                    "group": cams.get("group", "cameras"), "n": n}
+            rule = next((r for r in cams.get("wiring", [])
+                         if r["range"][0] <= n <= r["range"][1]), None)
+            if rule is None:
+                topo.error(f"{dev_id} ({name}): no wiring rule covers camera {n}")
+                continue
+            port = f"{rule['to']}.in{rule['first_input'] + n - rule['range'][0]}"
+            topo.wires.append(Wire(f"{dev_id}.out1", port, rule.get("evidence", "declared")))
+
+    for src_id, s in (proj.get("sources") or {}).items():
+        add_device(src_id, s.get("model", "generic.witcam"), s.get("name"))
+        topo.sources[src_id] = {"port": f"{src_id}.out1", "name": s.get("name", src_id),
+                                "group": s.get("group", "sources")}
+        if s.get("check"):
+            topo.warn(f"{src_id}: {s['check']}")
+
+    for port, c in (proj.get("composites") or {}).items():
+        topo.sources[port] = {"port": port, "name": c["name"], "group": c.get("group", "composites")}
+
+    # A switcher's own sources (program, clean feed ...) that its auxes can select.
+    # Source id atem1.program, port atem1.int1 (the model's first internal source).
+    for dev_id, keys in (proj.get("internal_sources") or {}).items():
+        dev = topo.devices.get(dev_id)
+        table = list(((dev.spec if dev else {}).get("internal_sources") or {}).items())
+        for key in keys:
+            n = next((i for i, (k, _) in enumerate(table, 1) if k == key), None)
+            if n is None:
+                topo.error(f"internal_sources: {dev_id} has no internal source {key}")
+                continue
+            topo.sources[f"{dev_id}.{key}"] = {"port": f"{dev_id}.int{n}",
+                                               "name": f"{dev.label} {table[n - 1][1]['label']}",
+                                               "group": "feeds"}
+
+    for w in proj.get("wires") or []:
+        topo.wires.append(Wire(w["from"], w["to"], w.get("evidence", "declared"), w.get("replaces")))
+
+    for ins_id, dev_id in (proj.get("fill_inserts") or {}).items():
+        if ins_id not in topo.inserts:
+            topo.error(f"fill_inserts: no insert {ins_id}")
+            continue
+        ins = topo.inserts[ins_id]
+        ins["filled_by"] = dev_id
+        topo.wires.append(Wire(ins["send"], f"{dev_id}.in1", "insert"))
+        topo.wires.append(Wire(f"{dev_id}.out1", ins["return"], "insert"))
+
+    for port, meta in (proj.get("destinations") or {}).items():
+        topo.destinations[port] = meta
+    topo.views = proj.get("views") or {}
+    topo.pinned = proj.get("pinned") or {}
+    for alias, ws_ref in (proj.get("workstations") or {}).items():
+        if ws_ref.get("check"):
+            topo.warn(f"workstation {alias}: {ws_ref['check']}")
+    validate(topo)
+    return topo
+
+
+# ------------------------------------------------------------------ port algebra
+
+def port_info(topo: Topology, port: str):
+    """Return (device, kind, number) or None if the port can't exist on that model."""
+    m = PORT_RE.match(port)
+    if not m:
+        return None
+    dev = topo.devices.get(m["dev"])
+    if dev is None:
+        return None
+    kind, num, s = m["kind"], int(m["num"]), dev.spec
+    beh = s.get("behaviour")
+    limits = {
+        "in": s.get("inputs", 1 if beh in ("transform", "passthru", "sink") else 0),
+        "out": s.get("outputs", 1 if beh in ("transform", "passthru", "source") else 0),
+        "aux": (s.get("selectors") or {}).get("count", 0),
+        "mv": (s.get("composites") or {}).get("count", 0),
+        "int": len(s.get("internal_sources") or {}),
+    }
+    if beh == "passthru" and s.get("fanout"):
+        limits["out"] = s["fanout"]
+    if not 1 <= num <= limits[kind]:
+        return None
+    return dev, kind, num
+
+
+def is_output(kind): return kind in ("out", "aux", "mv")
+
+
+def validate(topo: Topology):
+    fed_by: dict[str, Wire] = {}
+    drives: dict[str, list[Wire]] = {}
+    for w in topo.wires:
+        si, di = port_info(topo, w.src), port_info(topo, w.dst)
+        if si is None or not is_output(si[1]):
+            topo.error(f"wire {w.src} -> {w.dst}: source port does not exist or is not an output")
+            continue
+        if di is None or di[1] != "in":
+            topo.error(f"wire {w.src} -> {w.dst}: destination port does not exist or is not an input")
+            continue
+        if w.dst in fed_by:
+            topo.error(f"{w.dst} is fed twice: {fed_by[w.dst].src} and {w.src}")
+        fed_by[w.dst] = w
+        drives.setdefault(w.src, []).append(w)
+        meta = topo.inputs_meta.get(w.dst)
+        if meta and w.evidence not in ("workstation", "insert"):
+            if w.replaces is None:
+                topo.warn(f"{w.dst} is labelled '{meta['label']}' by the workstation; "
+                          f"{w.src} takes it over without saying so (add replaces:)")
+            elif w.replaces != meta["label"]:
+                topo.error(f"{w.dst}: replaces '{w.replaces}' but the workstation calls it '{meta['label']}'")
+    for src, ws in drives.items():
+        dev = port_info(topo, src)[0]
+        if len(ws) > 1 and not dev.spec.get("fanout"):
+            topo.error(f"{src} drives {len(ws)} inputs ({', '.join(w.dst for w in ws)}) "
+                       f"-- one SDI output needs a DA to do that")
+    for ins_id, ins in topo.inserts.items():
+        if not ins["filled_by"]:
+            topo.warn(f"insert {ins_id} ({ins['label']}) is empty -- routes needing it are unavailable")
+    unverified = sum(1 for w in topo.wires if w.evidence in ("diagram", "companion", "planned"))
+    topo.issues.append(("INFO", f"{len(topo.wires)} wires, {unverified} not cable-verified "
+                                f"(diagram/companion/planned)"))
+    topo._fed_by = fed_by
+
+
+# --------------------------------------------------------------------- resolver
+
+@dataclass
+class State:
+    """Live picture of the plant: what every selectable output carries, and why."""
+    carries: dict[str, tuple] = field(default_factory=dict)       # resource -> signature
+    routes: dict[str, dict] = field(default_factory=dict)         # destination -> route
+    recording: set[str] = field(default_factory=set)              # protected sinks (hd1.in1 ...)
+    clock: int = 0                                                # bumped by every commit
+
+
+@dataclass
+class Plan:
+    ok: bool
+    commands: list[str] = field(default_factory=list)
+    resources: list[str] = field(default_factory=list)
+    shared: list[str] = field(default_factory=list)
+    steals: dict[str, list[str]] = field(default_factory=dict)    # resource -> impacted destinations
+    reason: str = ""
+
+
+def protected_destinations(topo: Topology, state: State) -> set[str]:
+    out = set()
+    for dest, meta in topo.destinations.items():
+        if meta.get("protect") == "always" or (meta.get("protect") == "while_recording"
+                                               and dest in state.recording):
+            out.add(dest)
+    return out
+
+
+def neighbours(topo: Topology, port: str):
+    """Yield (next_port, resource, transform_tag, command) for one hop."""
+    info = port_info(topo, port)
+    dev, kind, num = info
+    if is_output(kind):                                   # follow the cable
+        for w in topo.wires:
+            if w.src == port:
+                yield w.dst, None, None, None
+        return
+    beh = dev.spec.get("behaviour")
+    if kind == "int":                                     # internal source -> any aux
+        src = list(dev.spec["internal_sources"].values())[num - 1]
+        for a in range(1, (dev.spec.get("selectors") or {}).get("count", 0) + 1):
+            aux = f"{dev.id}.aux{a}"
+            yield aux, aux, None, f"{dev.label}: Aux {a} <- {src['label']}"
+        return
+    if beh == "matrix":
+        for o in range(1, dev.spec["outputs"] + 1):
+            out = f"{dev.id}.out{o}"
+            yield out, out, None, f"{dev.label}: out {o} <- in {num}"
+    elif dev.spec.get("selectors"):                       # switcher: input -> any aux
+        for a in range(1, dev.spec["selectors"]["count"] + 1):
+            aux = f"{dev.id}.aux{a}"
+            yield aux, aux, None, f"{dev.label}: Aux {a} <- input {num}"
+    elif beh in ("transform", "passthru"):
+        yield f"{dev.id}.out{num}", f"{dev.id}.out{num}", dev.tag, None
+
+
+PENALTY = 1000   # a refused hop, in the relaxed search that explains a refusal
+
+
+def _consumers(state: State, resource: str, dest: str) -> list[str]:
+    """Destinations other than `dest` whose live route uses `resource`, in route order."""
+    return [d for d, r in state.routes.items() if resource in r["resources"] and d != dest]
+
+
+def _wants(tag: str, want: str | None) -> bool:
+    return bool(want) and (tag == want or tag.split(":")[0] == want)
+
+
+def _search(topo: Topology, state: State, source: str, dest: str, transforms: tuple,
+            allow_steal: bool, relaxed: bool = False):
+    """Cheapest path as a list of hops (from_port, resource, command, looks_done, steal, blocker).
+
+    Cost is (hops + steal cost, recency) compared in that order. Among steals that cost
+    the same, the resource whose pictures were used least recently loses.
+    With relaxed=True every hop the real search refuses is allowed at PENALTY and keeps a
+    `blocker`, and an empty insert counts as filled: the cheapest relaxed path names what
+    blocks the request. Returns None if there is no path at all."""
+    src = topo.sources[source]
+    protected = protected_destinations(topo, state)
+    empty = {ins["send"]: (ins_id, ins) for ins_id, ins in topo.inserts.items()
+             if relaxed and not ins["filled_by"]}
+    counter = itertools.count()
+    start = (src["port"], 0)                              # (port, transforms satisfied)
+    heap = [((0, 0), next(counter), start, [])]
+    best = {start: (0, 0)}
+    while heap:
+        cost, _, (port, done), hops = heapq.heappop(heap)
+        if port == dest and done == len(transforms):
+            return hops
+        want = transforms[done] if done < len(transforms) else None
+        steps = [(nxt, res, tag, cmd, None) for nxt, res, tag, cmd in neighbours(topo, port)]
+        if port in empty:                                 # relaxed: as if the insert were filled
+            ins_id, ins = empty[port]
+            if want and want.split(":")[0] == ins["transform"]:
+                steps.append((ins["return"], None, want, None, ("empty", ins_id)))
+        for nxt, res, tag, cmd, blocker in steps:
+            ndone = done
+            if tag:
+                if _wants(tag, want):
+                    ndone += 1
+                else:
+                    continue                              # never add a look nobody asked for
+            step, recency, steal = 1, 0, False
+            if res and res in topo.pinned and topo.pinned[res] != source:
+                if not relaxed:
+                    continue                              # pinned resource: fixed duty, never a hop
+                blocker = ("pinned", res)
+            elif res and res != dest:
+                sig = (source, transforms[:ndone])
+                current = state.carries.get(res)
+                users = _consumers(state, res, dest)
+                if current == sig:
+                    step = 0                              # already carrying this exact signal: share it
+                elif current is not None and users:
+                    if any(c in protected for c in users):
+                        if not relaxed:
+                            continue                      # feeds a protected destination
+                        blocker = ("protected", res)
+                    elif not allow_steal:
+                        if not relaxed:
+                            continue                      # occupied by someone else
+                        blocker = ("busy", res)
+                    else:
+                        step, steal = 50 * len(users), True
+                        recency = 1 + max(state.routes[c].get("used", 0) for c in users)
+            if blocker:
+                step += PENALTY
+            key = (nxt, ndone)
+            ncost = (cost[0] + step, cost[1] + recency)
+            if ncost < best.get(key, (1 << 30, 0)):
+                best[key] = ncost
+                heapq.heappush(heap, (ncost, next(counter), key,
+                                      hops + [(port, res, cmd, ndone, steal, blocker)]))
+    return None
+
+
+def _blocked(topo: Topology, state: State, source: str, dest: str, res: str, sig: tuple) -> bool:
+    """Would the strict search refuse `res` for this signal (without a steal)?"""
+    if res in topo.pinned and topo.pinned[res] != source:
+        return True
+    current = state.carries.get(res)
+    return current is not None and current != sig and bool(_consumers(state, res, dest))
+
+
+def _cable_targets(topo: Topology, port: str) -> list[str]:
+    return [port_info(topo, w.dst)[0].id for w in topo.wires
+            if w.src == port and port_info(topo, w.dst) is not None]
+
+
+def explain_refusal(topo: Topology, state: State, source: str, dest: str,
+                    transforms: tuple, allow_steal: bool) -> str:
+    """Name what blocks a request the strict search refused."""
+    name, dlabel = topo.sources[source]["name"], topo.destinations[dest]["label"]
+    hops = _search(topo, state, source, dest, transforms, allow_steal, relaxed=True)
+    if hops is None:
+        if transforms:
+            return f"nothing between {name} and {dlabel} can add {'+'.join(transforms)}"
+        return f"no cabled path from {name} to {dlabel}"
+
+    def labels(res):
+        return ", ".join(topo.destinations[d]["label"] for d in _consumers(state, res, dest))
+
+    parts, kinds = [], []
+    for port, res, _, done, _, blocker in hops:
+        if not blocker:
+            continue
+        kind, what = blocker
+        kinds.append(kind)
+        if kind == "empty":
+            parts.append(f"{topo.inserts[what]['label']} insert is empty")
+        elif kind == "pinned":
+            pin = topo.pinned[what]
+            parts.append(f"{what} is pinned to {topo.sources.get(pin, {}).get('name', pin)}")
+        elif kind == "protected":
+            parts.append(f"{what} feeds protected {labels(what)}")
+        else:
+            # A pool: every sibling the same device could use to reach the same place is busy.
+            dev = port_info(topo, port)[0]
+            targets = _cable_targets(topo, what)
+            sig = (source, transforms[:done])
+            pool = [r for _, r, _, _ in neighbours(topo, port)
+                    if r and targets and _cable_targets(topo, r) == targets]
+            if len(pool) > 1 and all(_blocked(topo, state, source, dest, r, sig) for r in pool):
+                kind_word = "auxes" if port_info(topo, what)[1] == "aux" else "outputs"
+                target = topo.devices[targets[0]].label
+                parts.append(f"all {len(pool)} {dev.label} {kind_word} feeding {target} are busy")
+            else:
+                parts.append(f"{what} is in use by {labels(what)}")
+    reason = "no free path: " + "; ".join(parts)
+    if kinds and all(k == "busy" for k in kinds) and not allow_steal:
+        reason += " -- a second press steals"
+    return reason
+
+
+def resolve(topo: Topology, state: State, source: str, dest: str,
+            transforms: tuple = (), allow_steal: bool = False) -> Plan:
+    src = topo.sources.get(source)
+    if src is None:
+        return Plan(False, reason=f"unknown source {source}")
+    if dest not in topo.destinations:
+        return Plan(False, reason=f"unknown destination {dest}")
+    protected = protected_destinations(topo, state)
+    if dest in protected:
+        return Plan(False, reason=f"{dest} is protected ({topo.destinations[dest]['label']})")
+    hops = _search(topo, state, source, dest, transforms, allow_steal)
+    if hops is None:
+        return Plan(False, reason=explain_refusal(topo, state, source, dest, transforms, allow_steal))
+    plan = Plan(True)
+    for _, res, cmd, sig_done, steal, _ in hops:
+        if res:
+            plan.resources.append(res)
+            if cmd:
+                plan.commands.append(cmd)
+            if steal:
+                plan.steals[res] = _consumers(state, res, dest)
+            elif state.carries.get(res) == (source, transforms[:sig_done]) and res != dest:
+                plan.shared.append(res)
+    return plan
+
+
+def commit(topo: Topology, state: State, source: str, dest: str, plan: Plan, transforms=()):
+    """What the engine does AFTER every hop is confirmed by device readback."""
+    for res, impacted in plan.steals.items():
+        for d in impacted:
+            state.routes[d]["broken"] = True
+    old = state.routes.get(dest)
+    sig_by_res = {}
+    done = 0
+    # Re-walk to know which transforms each resource carries.
+    for res in plan.resources:
+        dev = port_info(topo, res)[0]
+        if dev.spec.get("behaviour") == "transform" and res.endswith(".out1"):
+            done += 1
+        sig_by_res[res] = (source, tuple(transforms[:done]))
+    for res, sig in sig_by_res.items():
+        state.carries[res] = sig
+    state.clock += 1
+    state.routes[dest] = {"source": source, "transforms": transforms,
+                          "resources": plan.resources, "broken": False, "used": state.clock}
+    if old:   # release anything only the old route used
+        for res in old["resources"]:
+            if res not in plan.resources and not any(res in r["resources"]
+                                                     for d, r in state.routes.items() if d != dest):
+                state.carries.pop(res, None)
+
+
+# ------------------------------------------------------------------------ CLI
+
+def print_issues(topo: Topology):
+    for level, msg in topo.issues:
+        print(f"  [{level}] {msg}")
+
+
+def describe(topo, source):
+    return topo.sources[source]["name"]
+
+
+def run_demo():
+    print("=" * 78)
+    print("HERCULES -- validate as documented (36 cameras)")
+    topo = load_project(ROOT / "projects" / "hercules.yaml")
+    print_issues(topo)
+
+    print("\nHERCULES -- validate at 42 cameras (37-42 -> ATEM 2 inputs 9-14, planned)")
+    t42 = load_project(ROOT / "projects" / "hercules.yaml", camera_count=42)
+    for level, msg in t42.issues:
+        if "kx3" in msg or "kx4" in msg or level == "INFO":
+            print(f"  [{level}] {msg}")
+    print(f"  cameras loaded: {sum(1 for s in t42.sources.values() if s['group'] == 'array')}")
+
+    st = State()
+    def route(topo, st, src, dst, tf=(), steal=False, quiet=False):
+        p = resolve(topo, st, src, dst, tf, steal)
+        dl = topo.destinations[dst]["label"]
+        tag = f" + {'+'.join(tf)}" if tf else ""
+        print(f"\n> {describe(topo, src)}{tag}  ->  {dl}")
+        if not p.ok:
+            print(f"  REFUSED: {p.reason}")
+            return p
+        for c in p.commands:
+            print(f"  {c}")
+        if p.shared:
+            print(f"  shares already-live: {', '.join(p.shared)}")
+        for res, imp in p.steals.items():
+            print(f"  STEALS {res} from: {', '.join(topo.destinations[d]['label'] for d in imp)}")
+        commit(topo, st, src, dst, p, tf)
+        return p
+
+    print("\n" + "=" * 78)
+    print("SCENARIO 1 -- the Aux 3 clash in today's Companion pages")
+    print("Companion pins BOTH 'Add'l 2 camera picks' and 'Smart Cart multiview cycle' to ATEM 1 Aux 3")
+    print("(Videohub in 3). Start from the state the Smart Cart multiview button leaves behind:")
+    st.carries["atem1.aux3"] = ("atem1.mv1", ())
+    st.carries["cart.vh.out2"] = ("atem1.mv1", ())
+    st.routes["cart.vh.out2"] = {"source": "atem1.mv1", "transforms": (),
+                                 "resources": ["atem1.aux3", "cart.vh.out2"], "broken": False}
+    print("  Smart Cart (Top Right) = ATEM1 Multi 1 via Aux 3 -> Videohub in 3")
+    print("  Companion's 'FC Cam' key on Add'l 2 would now set Aux 3 to input 23 and silently")
+    print("  replace the Smart Cart multiview. The engine instead:")
+    route(topo, st, "kx23", "cart.vh.out9")             # Add'l 2 wants FC Cam
+    route(topo, st, "kx10", "cart.vh.out8")             # Add'l 1 shows camera 10
+
+    print("\nSCENARIO 2 -- same camera to a second destination reuses the live path")
+    route(topo, st, "kx23", "cart.vh.out3")
+
+    print("\nSCENARIO 3 -- recording protection")
+    st.recording.add("hd1.in1")
+    route(topo, st, "kx05", "hd1.in1")
+    # Fill every free aux->Videohub return so the next request must contend.
+    print("\nSCENARIO 4 -- the tie-line pool runs out (ATEM 1 has 4 returns into the cart)")
+    route(topo, st, "kx30", "cart.vh.out4")
+    print("  (Aux 1-4 now all carry a different picture)")
+    route(topo, st, "kx01", "cart.vh.out6")
+    print("\n  Same request with confirm-before-steal (second press):")
+    route(topo, st, "kx01", "cart.vh.out6", steal=True)
+    print("  (Aux 2, 3 and 4 each feed one picture; the least recently used one goes)")
+    broken = [topo.destinations[d]["label"] for d, r in st.routes.items() if r.get("broken")]
+    print(f"  now flagged broken (amber keys): {', '.join(broken)}")
+
+    print("\n" + "=" * 78)
+    print("EXAMPLE 3-CAM SHOW on the DTSv2 cart -- same engine, different project file")
+    ex = load_project(ROOT / "projects" / "example-3cam.yaml")
+    print_issues(ex)
+    s2 = State()
+    print("\n  The sheets' three look modes, as requests:")
+    route(ex, s2, "camA", "cart.vh.out3", ("lut:cart",))                  # Internal LUT
+    route(ex, s2, "camA", "cart.vh.out4", ("lut:dit",))                   # External LUT
+    route(ex, s2, "camB", "cart.vh.out5", ("lut:dit",))                   # B has no DIT box
+    route(ex, s2, "camA", "cart.vh.out1", ("lut:cart", "downconvert_1080"))
+
+    print("\n" + "=" * 78)
+    print("STREAM DECK PAGE MATH (Hercules views, MK.2 = 15 keys, 4 source keys per bank)")
+    n_sources = {g: sum(1 for s in t42.sources.values() if s["group"] == g)
+                 for g in ("array", "multiviews", "witcams", "feeds")}
+    print(f"  sources at 42 cams: {n_sources}  total {sum(n_sources.values())}")
+    print(f"  views: {len(topo.views)} template pages (one per destination), "
+          f"vs 33 bank pages + 3 hubs in Companion at 36 cameras")
+
+
+def run_load_test(path: Path):
+    """Route a different array camera to every cart monitor at once; report steals."""
+    topo = load_project(path)
+    st = State()
+    monitors = [d for d, m in topo.destinations.items() if m.get("kind") == "monitor"]
+    cams = [s for s, m in topo.sources.items() if m["group"] == "array"]
+    ok = refused = 0
+    for i, dest in enumerate(monitors):
+        p = resolve(topo, st, cams[(i * 5) % len(cams)], dest)
+        if p.ok:
+            commit(topo, st, cams[(i * 5) % len(cams)], dest, p)
+            ok += 1
+        else:
+            refused += 1
+    print(f"{topo.project}: {len(monitors)} cart monitors, distinct camera on each -> "
+          f"{ok} routed, {refused} refused without stealing")
+
+
+def run_refusals():
+    """One request per kind of refusal, so both engines name blockers the same way."""
+    def show(topo, st, src, dst, tf=(), steal=False):
+        p = resolve(topo, st, src, dst, tf, steal)
+        tag = f" + {'+'.join(tf)}" if tf else ""
+        sname = topo.sources[src]["name"] if src in topo.sources else src
+        dname = topo.destinations[dst]["label"] if dst in topo.destinations else dst
+        print(f"> {sname}{tag}  ->  {dname}"
+              + ("  (second press)" if steal else ""))
+        if not p.ok:
+            print(f"  REFUSED: {p.reason}")
+            return p
+        for res, imp in p.steals.items():
+            print(f"  STEALS {res} from: {', '.join(topo.destinations[d]['label'] for d in imp)}")
+        commit(topo, st, src, dst, p, tf)
+        print(f"  ok via {', '.join(p.resources)}")
+        return p
+
+    rb = load_project(ROOT / "projects" / "hercules-rebuild.yaml")
+    st = State()
+    monitors = [d for d, m in rb.destinations.items() if m.get("kind") == "monitor"]
+    print("hercules-rebuild: ATEM 1 cameras 1-8 on the first 8 cart monitors, then a 9th")
+    for i, dest in enumerate(monitors[:8]):
+        cam = f"kx{i + 1:02}"
+        commit(rb, st, cam, dest, resolve(rb, st, cam, dest))
+    show(rb, st, "kx09", monitors[8])
+    show(rb, st, "kx09", monitors[8], steal=True)
+    show(rb, st, "kx02", "hd2.in1")
+    st.recording.add("hd2.in1")
+    show(rb, st, "kx40", "hd2.in1")
+
+    hz = load_project(ROOT / "projects" / "hercules.yaml")
+    st = State()
+    print("\nhercules (as documented)")
+    show(hz, st, "clean1", "hd1.in1")
+    show(hz, st, "kx01", "cart.vh.out1", ("denoise",))
+    show(hz, st, "kx01", "cart.vh.out1", ("lut:dit",))
+    show(hz, st, "kx01", "nowhere")
+    show(hz, st, "kx99", "cart.vh.out1")
+
+
+def run_internal():
+    """ATEM internal sources: program and clean feeds, selected on an aux like any input."""
+    rb = load_project(ROOT / "projects" / "hercules-rebuild.yaml")
+    st = State()
+    feeds = [f"{s} = {m['port']} ({m['name']})" for s, m in rb.sources.items() if m["group"] == "feeds"]
+    print("hercules-rebuild feeds: " + ", ".join(feeds))
+    for src, dst in (("atem1.program", "cart.vh.out1"), ("atem1.clean1", "hd1.in1"),
+                     ("atem2.program", "cart.vh.out2"), ("atem1.program", "cart.vh.out3")):
+        p = resolve(rb, st, src, dst)
+        print(f"\n> {rb.sources[src]['name']}  ->  {rb.destinations[dst]['label']}")
+        if not p.ok:
+            print(f"  REFUSED: {p.reason}")
+            continue
+        for c in p.commands:
+            print(f"  {c}")
+        if p.shared:
+            print(f"  shares already-live: {', '.join(p.shared)}")
+        commit(rb, st, src, dst, p)
+
+
+def export_json(out_dir: Path):
+    """Mirror every YAML file as JSON, same structure, for the Swift loader (no YAML lib in Nexus).
+
+    Keys stay in YAML order: the resolver's tie-breaks and the validator's message order
+    follow declaration order, and the Swift loader reads keys in file order."""
+    import json
+    count = 0
+    for src in sorted(ROOT.rglob("*.yaml")):
+        if out_dir in src.parents:
+            continue
+        rel = src.relative_to(ROOT).with_suffix(".json")
+        dst = out_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(json.dumps(load_yaml(src), indent=2, ensure_ascii=False) + "\n")
+        count += 1
+    print(f"wrote {count} JSON files to {out_dir}")
+
+
+def write_golden(out_dir: Path):
+    """Freeze reference outputs. The Swift port must reproduce these byte for byte."""
+    import contextlib
+    import io
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jobs = {
+        "validate-hercules.txt": lambda: print_issues(load_project(ROOT / "projects/hercules.yaml")),
+        "validate-hercules-42.txt": lambda: print_issues(load_project(ROOT / "projects/hercules.yaml", 42)),
+        "validate-hercules-rebuild.txt": lambda: print_issues(load_project(ROOT / "projects/hercules-rebuild.yaml")),
+        "validate-example-3cam.txt": lambda: print_issues(load_project(ROOT / "projects/example-3cam.yaml")),
+        "loadtest-hercules.txt": lambda: run_load_test(ROOT / "projects/hercules.yaml"),
+        "loadtest-hercules-rebuild.txt": lambda: run_load_test(ROOT / "projects/hercules-rebuild.yaml"),
+        "demo.txt": run_demo,
+        "refusals.txt": run_refusals,
+        "internal.txt": run_internal,
+    }
+    for name, fn in jobs.items():
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            fn()
+        (out_dir / name).write_text(buf.getvalue())
+    print(f"wrote {len(jobs)} golden files to {out_dir}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("validate")
+    v.add_argument("project")
+    v.add_argument("--cameras", type=int)
+    sub.add_parser("demo")
+    lt = sub.add_parser("loadtest")
+    lt.add_argument("project")
+    sub.add_parser("tojson", help="mirror YAML as JSON into json/")
+    sub.add_parser("golden", help="freeze reference outputs into golden/")
+    args = ap.parse_args()
+    if args.cmd == "tojson":
+        export_json(ROOT / "json")
+        return
+    if args.cmd == "golden":
+        write_golden(ROOT / "golden")
+        return
+    if args.cmd == "loadtest":
+        run_load_test(Path(args.project).resolve())
+        return
+    if args.cmd == "validate":
+        topo = load_project(Path(args.project).resolve(), args.cameras)
+        print_issues(topo)
+        sys.exit(1 if any(l == "ERROR" for l, _ in topo.issues) else 0)
+    run_demo()
+
+
+if __name__ == "__main__":
+    main()

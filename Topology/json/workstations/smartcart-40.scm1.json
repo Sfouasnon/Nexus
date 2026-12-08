@@ -1,0 +1,94 @@
+{
+  "workstation": "smartcart-40.scm1",
+  "extends": "smartcart-40",
+  "inputs": {
+    "vh.in25": {
+      "label": "Custom 1",
+      "slot": "custom.1",
+      "res": "1080p",
+      "check": "sheet row says 25."
+    },
+    "vh.in26": {
+      "label": "Custom 2",
+      "slot": "custom.2",
+      "res": "1080p",
+      "check": "sheet row says 25."
+    },
+    "vh.in27": {
+      "label": "Custom 3",
+      "slot": "custom.3",
+      "res": "1080p",
+      "check": "sheet row says 25."
+    },
+    "vh.in28": {
+      "label": "Custom 4",
+      "slot": "custom.4",
+      "res": "1080p",
+      "check": "sheet row says 25."
+    },
+    "vh.in29": {
+      "label": "Custom 5",
+      "slot": "custom.5",
+      "res": "1080p"
+    }
+  },
+  "spare_inputs": [
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40
+  ],
+  "destinations": {
+    "vh.out31": {
+      "label": "Simulcam Out",
+      "kind": "send"
+    },
+    "vh.out32": {
+      "label": "Custom 1",
+      "kind": "patch"
+    },
+    "vh.out33": {
+      "label": "Custom 2",
+      "kind": "patch"
+    },
+    "vh.out34": {
+      "label": "Custom 3",
+      "kind": "patch"
+    },
+    "vh.out35": {
+      "label": "Custom 4",
+      "kind": "patch"
+    },
+    "vh.out36": {
+      "label": "Custom 5",
+      "kind": "patch"
+    },
+    "vh.out37": {
+      "label": "BB1 - Clean A",
+      "kind": "send",
+      "to": "machine_room"
+    },
+    "vh.out38": {
+      "label": "BB2 - Clean B",
+      "kind": "send",
+      "to": "machine_room"
+    },
+    "vh.out39": {
+      "label": "BB3 - Dirty A",
+      "kind": "send",
+      "to": "machine_room"
+    },
+    "vh.out40": {
+      "label": "BB4 - Dirty B",
+      "kind": "send",
+      "to": "machine_room"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+hercules-rebuild: ATEM 1 cameras 1-8 on the first 8 cart monitors, then a 9th
+> CA Cam  ->  Addl 2
+  REFUSED: no free path: all 8 ATEM 1 auxes feeding Smart Videohub 40x40 are busy -- a second press steals
+> CA Cam  ->  Addl 2  (second press)
+  STEALS atem1.aux1 from: Top Left
+  ok via atem1.aux1, cart.vh.out9
+> AB Cam  ->  HyperDeck 2 record
+  REFUSED: no free path: atem1.aux20 is pinned to ATEM1 Multi 1
+> JD Cam  ->  HyperDeck 2 record
+  REFUSED: hd2.in1 is protected (HyperDeck 2 record)
+
+hercules (as documented)
+> Clean Feed 1  ->  HyperDeck 1 record
+  REFUSED: no cabled path from Clean Feed 1 to HyperDeck 1 record
+> AA Cam + denoise  ->  Top Left
+  REFUSED: nothing between AA Cam and Top Left can add denoise
+> AA Cam + lut:dit  ->  Top Left
+  REFUSED: no free path: A Ext LUT insert is empty
+> AA Cam  ->  nowhere
+  REFUSED: unknown destination nowhere
+> kx99  ->  Top Left
+  REFUSED: unknown source kx99

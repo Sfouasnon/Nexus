@@ -1,0 +1,93 @@
+==============================================================================
+HERCULES -- validate as documented (36 cameras)
+  [WARN] clean1: Videohub in5 'Clean Feed Live' -- which device/aux feeds it?
+  [WARN] clean2: Videohub in6 'Clean Feed Live' -- which device/aux feeds it?
+  [ERROR] atem1.mv1 drives 2 inputs (atem1.in37, atem2.in5) -- one SDI output needs a DA to do that
+  [ERROR] atem1.mv2 drives 2 inputs (atem1.in38, atem2.in6) -- one SDI output needs a DA to do that
+  [ERROR] atem1.mv3 drives 2 inputs (atem1.in39, atem2.in7) -- one SDI output needs a DA to do that
+  [ERROR] atem1.mv4 drives 2 inputs (atem1.in40, atem2.in8) -- one SDI output needs a DA to do that
+  [WARN] insert cart.ext_lut_a (A Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_b (B Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_c (C Ext LUT) is empty -- routes needing it are unavailable
+  [INFO] 70 wires, 58 not cable-verified (diagram/companion/planned)
+
+HERCULES -- validate at 42 cameras (37-42 -> ATEM 2 inputs 9-14, planned)
+  [INFO] 76 wires, 64 not cable-verified (diagram/companion/planned)
+  cameras loaded: 42
+
+==============================================================================
+SCENARIO 1 -- the Aux 3 clash in today's Companion pages
+Companion pins BOTH 'Add'l 2 camera picks' and 'Smart Cart multiview cycle' to ATEM 1 Aux 3
+(Videohub in 3). Start from the state the Smart Cart multiview button leaves behind:
+  Smart Cart (Top Right) = ATEM1 Multi 1 via Aux 3 -> Videohub in 3
+  Companion's 'FC Cam' key on Add'l 2 would now set Aux 3 to input 23 and silently
+  replace the Smart Cart multiview. The engine instead:
+
+> FC Cam  ->  Addl 2
+  ATEM 1: Aux 1 <- input 23
+  Smart Videohub 40x40: out 9 <- in 1
+
+> CB Cam  ->  Addl 1
+  ATEM 1: Aux 2 <- input 10
+  Smart Videohub 40x40: out 8 <- in 2
+
+SCENARIO 2 -- same camera to a second destination reuses the live path
+
+> FC Cam  ->  TV Logic 1
+  ATEM 1: Aux 1 <- input 23
+  Smart Videohub 40x40: out 3 <- in 1
+  shares already-live: atem1.aux1
+
+SCENARIO 3 -- recording protection
+
+> BA Cam  ->  HyperDeck 1 record
+  REFUSED: hd1.in1 is protected (HyperDeck 1 record)
+
+SCENARIO 4 -- the tie-line pool runs out (ATEM 1 has 4 returns into the cart)
+
+> HB Cam  ->  TV Logic 2
+  ATEM 1: Aux 4 <- input 30
+  Smart Videohub 40x40: out 4 <- in 4
+  (Aux 1-4 now all carry a different picture)
+
+> AA Cam  ->  Bottom Left Eizo
+  REFUSED: no free path: all 4 ATEM 1 auxes feeding Smart Videohub 40x40 are busy -- a second press steals
+
+  Same request with confirm-before-steal (second press):
+
+> AA Cam  ->  Bottom Left Eizo
+  ATEM 1: Aux 3 <- input 1
+  Smart Videohub 40x40: out 6 <- in 3
+  STEALS atem1.aux3 from: Top Right
+  (Aux 2, 3 and 4 each feed one picture; the least recently used one goes)
+  now flagged broken (amber keys): Top Right
+
+==============================================================================
+EXAMPLE 3-CAM SHOW on the DTSv2 cart -- same engine, different project file
+  [WARN] insert cart.ext_lut_b (B Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_c (C Ext LUT) is empty -- routes needing it are unavailable
+  [INFO] 17 wires, 0 not cable-verified (diagram/companion/planned)
+
+  The sheets' three look modes, as requests:
+
+> A Cam + lut:cart  ->  TV Logic 1
+  Smart Videohub 40x40: out 22 <- in 1
+  Smart Videohub 40x40: out 3 <- in 7
+
+> A Cam + lut:dit  ->  TV Logic 2
+  Smart Videohub 40x40: out 25 <- in 1
+  Smart Videohub 40x40: out 4 <- in 10
+
+> B Cam + lut:dit  ->  TV Logic 3
+  REFUSED: no free path: B Ext LUT insert is empty
+
+> A Cam + lut:cart+downconvert_1080  ->  Top Left
+  Smart Videohub 40x40: out 22 <- in 1
+  Smart Videohub 40x40: out 28 <- in 7
+  Smart Videohub 40x40: out 1 <- in 13
+  shares already-live: cart.vh.out22, cart.lutbox_a.out1
+
+==============================================================================
+STREAM DECK PAGE MATH (Hercules views, MK.2 = 15 keys, 4 source keys per bank)
+  sources at 42 cams: {'array': 42, 'multiviews': 4, 'witcams': 4, 'feeds': 2}  total 52
+  views: 3 template pages (one per destination), vs 33 bank pages + 3 hubs in Companion at 36 cameras

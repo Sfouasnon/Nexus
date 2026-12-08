@@ -310,8 +310,44 @@ static NSString *AudioGainString(double value)
 @property(nonatomic, strong) ATEMAudioHistoryView *masterHistory;
 @property(nonatomic, strong) ATEMAudioMeterView *masterMeter;
 @property(nonatomic, strong) NSSlider *masterFader;
+/// Per control: readback is ignored until this time after the operator touched it, so
+/// a fader being dragged is never pulled back by a 10 Hz snapshot of the old value.
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *editHoldUntil;
 @property(nonatomic, strong) NSTextField *masterFaderValue;
 @end
+
+// Console-style fader taper: 0 dB sits at 75% of the travel and the working range
+// (-20...+10 dB) gets half of it, instead of a linear dB scale that crammed it into 27%.
+static const double kFaderTaperDB[] = {-100.0, -60.0, -40.0, -20.0, -10.0, 0.0, 10.0};
+static const double kFaderTaperPosition[] = {0.0, 0.1, 0.25, 0.5, 0.625, 0.75, 1.0};
+static const size_t kFaderTaperPoints = sizeof(kFaderTaperDB) / sizeof(kFaderTaperDB[0]);
+
+static double FaderPositionFromDB(double db)
+{
+    if (db <= kFaderTaperDB[0])
+        return 0.0;
+    for (size_t index = 1; index < kFaderTaperPoints; ++index) {
+        if (db <= kFaderTaperDB[index]) {
+            double t = (db - kFaderTaperDB[index - 1]) / (kFaderTaperDB[index] - kFaderTaperDB[index - 1]);
+            return kFaderTaperPosition[index - 1] + t * (kFaderTaperPosition[index] - kFaderTaperPosition[index - 1]);
+        }
+    }
+    return 1.0;
+}
+
+static double FaderDBFromPosition(double position)
+{
+    if (position <= 0.0)
+        return kFaderTaperDB[0];
+    for (size_t index = 1; index < kFaderTaperPoints; ++index) {
+        if (position <= kFaderTaperPosition[index]) {
+            double t = (position - kFaderTaperPosition[index - 1]) /
+                       (kFaderTaperPosition[index] - kFaderTaperPosition[index - 1]);
+            return kFaderTaperDB[index - 1] + t * (kFaderTaperDB[index] - kFaderTaperDB[index - 1]);
+        }
+    }
+    return kFaderTaperDB[kFaderTaperPoints - 1];
+}
 
 @implementation AudioWindowController
 
@@ -339,6 +375,7 @@ static NSString *AudioGainString(double value)
         _controllers = [controllers copy];
         _activeSessionIndex = MIN(sessionIndex, controllers.count - 1);
         _channelControls = [NSMutableDictionary dictionary];
+        _editHoldUntil = [NSMutableDictionary dictionary];
         window.delegate = self;
         [self buildInterface];
         [[NSNotificationCenter defaultCenter] addObserver:self
@@ -602,8 +639,8 @@ static NSString *AudioGainString(double value)
     controls.fader = [[ATEMAudioSourceSlider alloc] initWithFrame:NSZeroRect];
     controls.fader.translatesAutoresizingMaskIntoConstraints = NO;
     controls.fader.vertical = YES;
-    controls.fader.minValue = -100;
-    controls.fader.maxValue = 10;
+    controls.fader.minValue = 0;
+    controls.fader.maxValue = 1;
     controls.fader.continuous = YES;
     controls.fader.trackFillColor = AudioCyan();
     controls.fader.inputID = channel.inputID;
@@ -754,8 +791,8 @@ static NSString *AudioGainString(double value)
     self.masterFader = [[NSSlider alloc] initWithFrame:NSZeroRect];
     self.masterFader.translatesAutoresizingMaskIntoConstraints = NO;
     self.masterFader.vertical = YES;
-    self.masterFader.minValue = -100;
-    self.masterFader.maxValue = 10;
+    self.masterFader.minValue = 0;
+    self.masterFader.maxValue = 1;
     self.masterFader.continuous = YES;
     self.masterFader.trackFillColor = AudioViolet();
     self.masterFader.target = self;
@@ -930,7 +967,9 @@ static NSString *AudioGainString(double value)
         [NSString stringWithFormat:@"Clear held audio peaks on %@.", targetIdentity];
     self.resetPeaksButton.accessibilityHelp = self.resetPeaksButton.toolTip;
     self.sessionSelector.accessibilityValue = targetIdentity;
-
+    if (!ATEM_CNTRL_EMBEDDED)
+        self.window.title = [NSString stringWithFormat:@"Fairlight Audio — %@ — %@",
+                             [self activeSessionName], [self activeTargetEndpoint]];
 
     for (ATEMAudioChannelState *channel in state.channels) {
         ATEMAudioChannelControls *controls =
@@ -938,14 +977,19 @@ static NSString *AudioGainString(double value)
         if (!controls)
             continue;
         controls.activeDot.layer.backgroundColor = (channel.isActive ? AudioGreen() : AudioMuted()).CGColor;
-        controls.fader.doubleValue = MAX(controls.fader.minValue,
-                                         MIN(controls.fader.maxValue, channel.faderGain));
-        controls.faderValue.stringValue = AudioGainString(channel.faderGain);
-        controls.fader.accessibilityValueDescription = AudioGainString(channel.faderGain);
-        controls.pan.doubleValue = MAX(-1.0, MIN(1.0, channel.pan));
-        controls.panValue.stringValue = [self panString:channel.pan];
-        controls.pan.accessibilityValueDescription = [self panString:channel.pan];
-        controls.mix.selectedSegment = [self segmentForMixOption:channel.mixOption];
+        NSString *key = [self channelKeyForInput:channel.inputID source:channel.sourceID];
+        if (![self isHeld:[key stringByAppendingString:@":fader"]]) {
+            controls.fader.doubleValue = FaderPositionFromDB(channel.faderGain);
+            controls.faderValue.stringValue = AudioGainString(channel.faderGain);
+            controls.fader.accessibilityValueDescription = AudioGainString(channel.faderGain);
+        }
+        if (![self isHeld:[key stringByAppendingString:@":pan"]]) {
+            controls.pan.doubleValue = MAX(-1.0, MIN(1.0, channel.pan));
+            controls.panValue.stringValue = [self panString:channel.pan];
+            controls.pan.accessibilityValueDescription = [self panString:channel.pan];
+        }
+        if (![self isHeld:[key stringByAppendingString:@":mix"]])
+            controls.mix.selectedSegment = [self segmentForMixOption:channel.mixOption];
         [controls.mix setEnabled:(channel.supportedMixOptions & ATEMAudioMixOptionOff) != 0 forSegment:0];
         [controls.mix setEnabled:(channel.supportedMixOptions & ATEMAudioMixOptionOn) != 0 forSegment:1];
         [controls.mix setEnabled:(channel.supportedMixOptions & ATEMAudioMixOptionAudioFollowVideo) != 0 forSegment:2];
@@ -958,10 +1002,11 @@ static NSString *AudioGainString(double value)
 
     if (self.masterFader) {
         self.masterFader.enabled = state.isAvailable;
-        self.masterFader.doubleValue = MAX(self.masterFader.minValue,
-                                           MIN(self.masterFader.maxValue, state.masterFaderGain));
-        self.masterFaderValue.stringValue = AudioGainString(state.masterFaderGain);
-        self.masterFader.accessibilityValueDescription = AudioGainString(state.masterFaderGain);
+        if (![self isHeld:@"master"]) {
+            self.masterFader.doubleValue = FaderPositionFromDB(state.masterFaderGain);
+            self.masterFaderValue.stringValue = AudioGainString(state.masterFaderGain);
+            self.masterFader.accessibilityValueDescription = AudioGainString(state.masterFaderGain);
+        }
         [self.masterMeter setLevels:state.masterLevels peakLevels:state.masterPeakLevels];
         [self.masterHistory appendLevels:state.masterLevels];
     }
@@ -1024,21 +1069,34 @@ static NSString *AudioGainString(double value)
     [self sessionChanged:self.sessionSelector];
 }
 
+- (BOOL)isHeld:(NSString *)key
+{
+    return CFAbsoluteTimeGetCurrent() < self.editHoldUntil[key].doubleValue;
+}
+
+- (void)hold:(NSString *)key
+{
+    self.editHoldUntil[key] = @(CFAbsoluteTimeGetCurrent() + 0.7);
+}
+
 - (void)channelFaderChanged:(ATEMAudioSourceSlider *)sender
 {
-    ATEMAudioChannelControls *controls =
-        self.channelControls[[self channelKeyForInput:sender.inputID source:sender.sourceID]];
-    controls.faderValue.stringValue = AudioGainString(sender.doubleValue);
-    sender.accessibilityValueDescription = AudioGainString(sender.doubleValue);
+    NSString *key = [self channelKeyForInput:sender.inputID source:sender.sourceID];
+    [self hold:[key stringByAppendingString:@":fader"]];
+    ATEMAudioChannelControls *controls = self.channelControls[key];
+    double gain = FaderDBFromPosition(sender.doubleValue);
+    controls.faderValue.stringValue = AudioGainString(gain);
+    sender.accessibilityValueDescription = AudioGainString(gain);
     [self.activeController setAudioInput:sender.inputID
                                   source:sender.sourceID
-                               faderGain:sender.doubleValue];
+                               faderGain:gain];
 }
 
 - (void)channelPanChanged:(ATEMAudioSourceSlider *)sender
 {
-    ATEMAudioChannelControls *controls =
-        self.channelControls[[self channelKeyForInput:sender.inputID source:sender.sourceID]];
+    NSString *key = [self channelKeyForInput:sender.inputID source:sender.sourceID];
+    [self hold:[key stringByAppendingString:@":pan"]];
+    ATEMAudioChannelControls *controls = self.channelControls[key];
     controls.panValue.stringValue = [self panString:sender.doubleValue];
     sender.accessibilityValueDescription = [self panString:sender.doubleValue];
     [self.activeController setAudioInput:sender.inputID
@@ -1048,6 +1106,7 @@ static NSString *AudioGainString(double value)
 
 - (void)channelMixChanged:(ATEMAudioMixControl *)sender
 {
+    [self hold:[[self channelKeyForInput:sender.inputID source:sender.sourceID] stringByAppendingString:@":mix"]];
     ATEMAudioMixOption option = ATEMAudioMixOptionOff;
     if (sender.selectedSegment == 1)
         option = ATEMAudioMixOptionOn;
@@ -1060,9 +1119,11 @@ static NSString *AudioGainString(double value)
 
 - (void)masterFaderChanged:(NSSlider *)sender
 {
-    self.masterFaderValue.stringValue = AudioGainString(sender.doubleValue);
-    sender.accessibilityValueDescription = AudioGainString(sender.doubleValue);
-    [self.activeController setAudioMasterFaderGain:sender.doubleValue];
+    [self hold:@"master"];
+    double gain = FaderDBFromPosition(sender.doubleValue);
+    self.masterFaderValue.stringValue = AudioGainString(gain);
+    sender.accessibilityValueDescription = AudioGainString(gain);
+    [self.activeController setAudioMasterFaderGain:gain];
 }
 
 - (void)resetPeaksPressed:(id)sender

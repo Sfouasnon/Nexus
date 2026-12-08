@@ -3,6 +3,7 @@
 #import "ATEMController.h"
 
 #include <signal.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 static NSColor *ColorCanvas(void) { return [NSColor colorWithRed:0.035 green:0.053 blue:0.074 alpha:1]; }
@@ -631,6 +632,9 @@ static NSButton *ColorButton(NSString *title, id target, SEL action)
     task.standardOutput = outputPipe;
     task.standardError = [NSFileHandle fileHandleWithNullDevice];
     self.helperInput = inputPipe.fileHandleForWriting;
+    // A write to a helper that has just died must fail with EPIPE, not raise SIGPIPE,
+    // whose default action would quit this whole app (every ATEM, and in Nexus every tab).
+    fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1);
     self.helperOutput = outputPipe.fileHandleForReading;
     self.helperBuffer.length = 0;
     self.helperTask = task;
@@ -1061,17 +1065,24 @@ static NSButton *ColorButton(NSString *title, id target, SEL action)
     self.colorReadbackInProgress = NO;
     self.loadingCameraID = 0;
     [self.pendingColorParameters removeAllIndexes];
-    if (task.isRunning) {
-        [task terminate];
-        pid_t processIdentifier = task.processIdentifier;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            if (task.isRunning && processIdentifier > 1)
-                kill(processIdentifier, SIGKILL);
-        });
-    }
+    // Closing stdin lets the helper leave its read loop, release its SDK objects and
+    // disconnect from the ATEM cleanly, freeing its client slot at once. TERM and then
+    // KILL are only fallbacks for a helper stuck inside the SDK.
     if (input) {
         dispatch_async(self.helperWriteQueue, ^{
             [input closeFile];
+        });
+    }
+    if (task.isRunning) {
+        pid_t processIdentifier = task.processIdentifier;
+        dispatch_queue_t utility = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), utility, ^{
+            if (task.isRunning)
+                [task terminate];
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC / 2), utility, ^{
+            if (task.isRunning && processIdentifier > 1)
+                kill(processIdentifier, SIGKILL);
         });
     }
     self.engineButton.title = @"START ISOLATED ENGINE";
@@ -1092,6 +1103,9 @@ static NSButton *ColorButton(NSString *title, id target, SEL action)
     NSTask *task = self.helperTask;
     pid_t processIdentifier = task.processIdentifier;
     [self stopHelperWithStatus:@"Camera control is stopped."];
+    // Give the helper up to a second to disconnect cleanly before forcing it.
+    for (int attempt = 0; attempt < 10 && task.isRunning; ++attempt)
+        usleep(100000);
     if (task.isRunning && processIdentifier > 1) {
         if (kill(processIdentifier, SIGKILL) == 0)
             [task waitUntilExit];

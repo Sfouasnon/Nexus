@@ -1,0 +1,10 @@
+  [WARN] clean1: Videohub in5 'Clean Feed Live' -- which device/aux feeds it?
+  [WARN] clean2: Videohub in6 'Clean Feed Live' -- which device/aux feeds it?
+  [ERROR] atem1.mv1 drives 2 inputs (atem1.in37, atem2.in5) -- one SDI output needs a DA to do that
+  [ERROR] atem1.mv2 drives 2 inputs (atem1.in38, atem2.in6) -- one SDI output needs a DA to do that
+  [ERROR] atem1.mv3 drives 2 inputs (atem1.in39, atem2.in7) -- one SDI output needs a DA to do that
+  [ERROR] atem1.mv4 drives 2 inputs (atem1.in40, atem2.in8) -- one SDI output needs a DA to do that
+  [WARN] insert cart.ext_lut_a (A Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_b (B Ext LUT) is empty -- routes needing it are unavailable
+  [WARN] insert cart.ext_lut_c (C Ext LUT) is empty -- routes needing it are unavailable
+  [INFO] 76 wires, 64 not cable-verified (diagram/companion/planned)
