@@ -8,7 +8,8 @@ Build with `./Tools/build.sh`, then open `build/Nexus.app`.
 
 - **ATEM:** add as many independent switcher tabs as needed. Each tab has its own address, connection, editable name, and Switcher, Audio, Camera / Color, Labels, Media, and ATEM-managed HyperDeck pages.
 - **Videohub:** add as many independent router tabs as needed. Each keeps its own address, discovery, connection, settings, and editable name while retaining the existing source → destination → TAKE workflow, routing, macros, and customizations.
-- **HyperDeck:** add standalone recorders by IP address. Nexus connects directly over Blackmagic's Ethernet protocol and provides live transport status, timecode, slot, speed, play, stop, record, and previous/next clip controls.
+- **HyperDeck:** add standalone recorders by IP address. Each tab is HyperDeck CNTRL's deck screen (`Sources/HyperDeck/Kit` is a copy of its HyperDeckKit, see `Sources/HyperDeck/Kit/SYNC.md`): live transport, timecode, slot, format, clips, play, stop, record, jog, shuttle, record lock and the deck's video standard.
+- **Video Standard:** the button beside Add Hardware (or Nexus ▸ Video Standard…) sets one format and frame rate on every ATEM and HyperDeck tab. Pick a standard (only those every connected ATEM supports are offered), review each device's current → new standard, then confirm; Cancel is the default because outputs drop while devices re-sync. Nexus refuses while Show Is Live is on, any deck is recording or playing, or an ATEM doesn't support the standard. Offline tabs are skipped. ATEMs switch first and are confirmed by read-back, then each deck gets `configuration: default standard:` (confirmed by read-back) and loads that standard's clips. Recording always follows the ATEM feed. The Videohub is format-agnostic and isn't touched. A Stream Deck v2 project can name its standard with a top-level `standard: 2160p23.98` line; the sheet then starts on it and flags a mismatch.
 - **Add Hardware:** use the menu at the right of the hardware tabs to add an ATEM, Videohub, or standalone HyperDeck. The complete device inventory and names persist across app launches.
 - **Remove Hardware:** select a device, click the trash button beside Add Hardware, and confirm. Nexus disconnects it and deletes that device's saved connection settings.
 - **Demo:** run `build/Nexus.app/Contents/MacOS/Nexus --demo` to explore synthetic ATEM and Videohub hardware without transmitting hardware commands.
@@ -35,7 +36,10 @@ Capture a no-hardware preview with:
 build/Nexus.app/Contents/MacOS/Nexus --demo --capture-ui build/atem-preview.png
 build/Nexus.app/Contents/MacOS/Nexus --demo --preview-tab primary --capture-ui build/videohub-preview.png
 build/Nexus.app/Contents/MacOS/Nexus --demo --preview-tab hyperdeck --capture-ui build/hyperdeck-preview.png
+build/Nexus.app/Contents/MacOS/Nexus --demo --preview-standard --capture-ui build/standard-preview.png
 ```
+
+Video standard logic tests (no hardware): `./Tools/test-standard.sh`.
 
 These commands launch the native UI, capture it after initialization, then quit. They do not verify communication with physical hardware.
 
