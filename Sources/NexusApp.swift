@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Observation
+import UniformTypeIdentifiers
 
 enum HardwareKind: String, CaseIterable {
     case atem = "ATEM"
@@ -67,9 +68,12 @@ final class Workspace {
     let demo: Bool
     var atems: [ATEMSession] = []
     var routers: [RouterSession] = []
-    var hyperdecks: [DirectHyperDeckStore] = []
+    var hyperdecks: [HyperDeckSession] = []
     var selection = ""
     var settings = false
+    /// The Video Standard sheet (toolbar button or Nexus menu).
+    var standardSheet = false
+    var standardSwitcher: VideoStandardSwitcher?
     var refreshToken = 0
     let customizations: CustomizationStore
     let salvos: SalvoStore
@@ -89,7 +93,7 @@ final class Workspace {
 
         let hyperDeckIDs = UserDefaults.standard.stringArray(forKey: "nexus.hyperdecks") ?? []
         hyperdecks = hyperDeckIDs.enumerated().map {
-            DirectHyperDeckStore(id: $0.element, number: $0.offset + 1, demo: demo)
+            HyperDeckSession(id: $0.element, number: $0.offset + 1, demo: demo)
         }
         selection = atems.first.map { "atem:\($0.id)" }
             ?? routers.first.map { "videohub:\($0.id)" }
@@ -113,7 +117,7 @@ final class Workspace {
             UserDefaults.standard.set(routers.map(\.id), forKey: "nexus.routers")
             selection = "videohub:\(id)"
         case .hyperdeck:
-            let device = DirectHyperDeckStore(id: id, number: hyperdecks.count + 1, demo: demo)
+            let device = HyperDeckSession(id: id, number: hyperdecks.count + 1, demo: demo)
             hyperdecks.append(device)
             UserDefaults.standard.set(hyperdecks.map(\.id), forKey: "nexus.hyperdecks")
             selection = "hyperdeck:\(id)"
@@ -259,10 +263,22 @@ struct NexusSurface: View {
                         }
                         ForEach(workspace.hyperdecks) { deck in
                             hardwareTab(deck.name, id: "hyperdeck:\(deck.id)", icon: HardwareKind.hyperdeck.icon,
-                                status: deck.connectionState.rawValue)
+                                status: deck.statusText)
                         }
                     }
                 }
+                Button {
+                    workspace.standardSheet = true
+                } label: {
+                    Label("Video Standard", systemImage: "film.stack")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 4)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .help("Set one video standard on every ATEM and HyperDeck")
+                .accessibilityIdentifier("video-standard-button")
+                .disabled(workspace.standardSwitcher == nil)
                 Menu {
                     ForEach(HardwareKind.allCases, id: \.self) { kind in
                         Button { workspace.addHardware(kind) } label: {
@@ -313,7 +329,8 @@ struct NexusSurface: View {
                 ATEMPanel(bridge: atem.bridge, feature: atem.page, session: 0, window: window)
                     .id("atem-panel-\(atem.id)")
             } else if let deck = selectedHyperDeck {
-                DirectHyperDeckView(store: deck)
+                DeckView(deck: deck.deck, onRemove: { showingRemoveConfirmation = true }, onChange: { deck.save() })
+                    .id("hyperdeck-panel-\(deck.id)")
             } else if workspace.selection.isEmpty {
                 ContentUnavailableView {
                     Label("No Hardware", systemImage: "cable.connector.slash")
@@ -357,6 +374,14 @@ struct NexusSurface: View {
                 }.frame(minWidth: 720, minHeight: 550).preferredColorScheme(.dark)
             }
         }
+        .sheet(isPresented: $workspace.standardSheet) {
+            if let switcher = workspace.standardSwitcher {
+                VideoStandardSheet(switcher: switcher, refreshToken: workspace.refreshToken) {
+                    workspace.standardSheet = false
+                }
+                .interactiveDismissDisabled(switcher.phase != .idle && switcher.phase != .finished)
+            }
+        }
         .confirmationDialog("Remove \(workspace.selectedHardwareName)?",
                             isPresented: $showingRemoveConfirmation,
                             titleVisibility: .visible) {
@@ -379,7 +404,7 @@ struct NexusSurface: View {
         return workspace.routers.first { workspace.selection == "videohub:\($0.id)" }
     }
 
-    private var selectedHyperDeck: DirectHyperDeckStore? {
+    private var selectedHyperDeck: HyperDeckSession? {
         guard workspace.selection.hasPrefix("hyperdeck:") else { return nil }
         return workspace.hyperdecks.first { workspace.selection == "hyperdeck:\($0.id)" }
     }
@@ -410,6 +435,8 @@ final class NexusApp: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var workspace: Workspace!
     private var surface: SurfaceController!
+    private var monitor: HardwareMonitor!
+    private var lastSurfaceStatus = ""
     private let surfaceMenu = NSMenu(title: "Surface")
     static func main() {
         let app = NSApplication.shared
@@ -421,6 +448,8 @@ final class NexusApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
         workspace = Workspace(demo: args.contains("--demo"))
+        monitor = HardwareMonitor(workspace: workspace)
+        monitor.start()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1380, height: 940),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Nexus — Blackmagic Hardware Control"
@@ -431,7 +460,19 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         window.center()
         window.setFrameAutosaveName("Nexus.Main")
         surface = SurfaceController(workspace: workspace)
-        surface.onStatusChange = { [weak self] in self?.rebuildSurfaceMenu() }
+        workspace.standardSwitcher = VideoStandardSwitcher(
+            workspace: workspace,
+            isLive: { [weak self] in self?.surface.isLive ?? false },
+            projectID: { [weak self] in self?.surface.projectID })
+        surface.onStatusChange = { [weak self] in
+            guard let self else { return }
+            self.rebuildSurfaceMenu()
+            let status = self.surface.statusText
+            if status != self.lastSurfaceStatus {
+                self.lastSurfaceStatus = status
+                NexusLog.shared.info(status)
+            }
+        }
         installMenu()
         // Topology surface v2 stays off unless asked for: Surface menu or --surface-v2 <project>.
         if let i = args.firstIndex(of: "--surface-v2"), args.indices.contains(i + 1) {
@@ -446,13 +487,22 @@ final class NexusApp: NSObject, NSApplicationDelegate {
                 workspace.selection = "hyperdeck:\(deck.id)"
             } else { workspace.selection = requested }
         }
+        if args.contains("--preview-standard") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in workspace.standardSheet = true }
+        }
         if let i = args.firstIndex(of: "--capture-ui"), args.indices.contains(i + 1) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
-                let view = window.contentView!
+                // With --preview-standard, capture the Video Standard sheet instead of the window.
+                let view = window.attachedSheet?.contentView ?? window.contentView!
                 view.layoutSubtreeIfNeeded()
-                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+                if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+                } else {
+                    FileHandle.standardError.write(Data("capture failed\n".utf8))
+                }
+                // A capture run always quits, even with a sheet open (terminate can stall on one).
+                if window.attachedSheet != nil { exit(0) }
                 NSApp.terminate(nil)
             }
         }
@@ -460,6 +510,18 @@ final class NexusApp: NSObject, NSApplicationDelegate {
     private func installMenu() {
         let main = NSMenu()
         let app = NSMenuItem(); main.addItem(app); app.submenu = NSMenu(title: "Nexus")
+        let export = NSMenuItem(title: "Export Troubleshooting Log…", action: #selector(exportLog), keyEquivalent: "l")
+        export.keyEquivalentModifierMask = [.command, .option]
+        export.target = self
+        app.submenu?.addItem(export)
+        let reveal = NSMenuItem(title: "Show Log Files in Finder", action: #selector(revealLogs), keyEquivalent: "")
+        reveal.target = self
+        app.submenu?.addItem(reveal)
+        app.submenu?.addItem(.separator())
+        let standard = NSMenuItem(title: "Video Standard…", action: #selector(showVideoStandard), keyEquivalent: "")
+        standard.target = self
+        app.submenu?.addItem(standard)
+        app.submenu?.addItem(.separator())
         app.submenu?.addItem(withTitle: "Quit Nexus", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenuItem(); main.addItem(edit); edit.submenu = NSMenu(title: "Edit")
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
@@ -515,6 +577,42 @@ final class NexusApp: NSObject, NSApplicationDelegate {
             alert.runModal()
         }
     }
+    @objc private func exportLog() {
+        NexusLog.shared.info("Troubleshooting log exported")
+        let panel = NSSavePanel()
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd-HHmm"
+        panel.nameFieldStringValue = "Nexus-log-\(stamp.string(from: Date())).txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        var extras: [(String, String)] = []
+        let routeLog = SurfaceController.supportDir.appendingPathComponent("route-log.jsonl")
+        if let text = try? String(contentsOf: routeLog, encoding: .utf8), !text.isEmpty {
+            let tail = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(500)
+            extras.append(("Stream Deck v2 route-log.jsonl (last \(tail.count) lines)", tail.joined(separator: "\n")))
+        }
+        do {
+            try NexusLog.shared.export(to: url, header: monitor.snapshot(), extras: extras)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't export the Nexus log"
+            alert.informativeText = "\(url.path): \(error.localizedDescription)"
+            alert.runModal()
+        }
+    }
+    @objc private func revealLogs() {
+        NexusLog.shared.flush()
+        let log = NexusLog.shared.currentFile
+        if FileManager.default.fileExists(atPath: log.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([log])
+        } else {
+            NSWorkspace.shared.open(NexusLog.shared.directory)
+        }
+    }
+    @objc private func showVideoStandard() { workspace.standardSheet = true }
     @objc private func stopSurface() { surface.stop() }
     @objc private func toggleShowLive() { surface.setLive(!surface.isLive) }
     @objc private func showRouteLog() {
@@ -526,5 +624,6 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         for atem in workspace.atems { atem.bridge.shutdown() }
         for router in workspace.routers { router.store.disconnect() }
         for deck in workspace.hyperdecks { deck.disconnect() }
+        monitor?.stop()
     }
 }

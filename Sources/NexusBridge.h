@@ -14,6 +14,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (int64_t)auxSource:(NSUInteger)aux session:(NSUInteger)session;
 /// Sends setAuxOutput. `aux` is 0-based.
 - (void)setAux:(NSUInteger)aux source:(int64_t)source session:(NSUInteger)session;
+/// The switcher's current video standard as the Video Standard menu names it ("2160p23.98"),
+/// or "" while unknown.
+- (NSString *)videoModeName:(NSUInteger)session;
+/// Every standard the connected switcher accepts, named the same way. Empty while offline.
+- (NSArray<NSString *> *)supportedVideoModeNames:(NSUInteger)session;
 /// Opens ATEM CNTRL's "Apply setup file" flow (atem-setup/1, see ATEM CNTRL docs/SETUP_FILE.md)
 /// on this tab's switcher.
 - (void)presentApplySetupPanel:(NSUInteger)session;
