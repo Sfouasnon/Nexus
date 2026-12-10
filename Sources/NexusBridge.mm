@@ -64,6 +64,20 @@
     ATEMState *state = self.controllers[session].latestState;
     return state.isDemo || state.isConnected;
 }
+- (NSString *)videoModeName:(NSUInteger)session {
+    ATEMState *state = self.controllers[session].latestState;
+    if (!(state.isDemo || state.isConnected)) return @"";
+    for (ATEMVideoModeOption *option in state.supportedVideoModes)
+        if (option.rawMode == state.videoMode) return option.displayName;
+    return @"";
+}
+- (NSArray<NSString *> *)supportedVideoModeNames:(NSUInteger)session {
+    ATEMState *state = self.controllers[session].latestState;
+    if (!(state.isDemo || state.isConnected)) return @[];
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (ATEMVideoModeOption *option in state.supportedVideoModes) [names addObject:option.displayName];
+    return names;
+}
 - (NSString *)switcherAddress:(NSUInteger)session { return self.controllers[session].currentAddress ?: @""; }
 - (NSInteger)auxCount:(NSUInteger)session { return (NSInteger)self.controllers[session].latestState.auxOutputs.count; }
 - (int64_t)auxSource:(NSUInteger)aux session:(NSUInteger)session {

@@ -96,10 +96,10 @@ final class HardwareMonitor {
         for deck in workspace.hyperdecks {
             let key = "hyperdeck:\(deck.id)"
             seen[key] = "HyperDeck “\(deck.name)”"
-            record(key, name: deck.name, status: deck.connectionState.rawValue, address: deck.host, now: now)
+            record(key, name: deck.name, status: deck.statusText, address: deck.host, now: now)
             // The status line carries connect failures and refusals ("Connection refused", …).
             if deckMessages[key] != deck.message {
-                if deckMessages[key] != nil, deck.connectionState != .connected {
+                if deckMessages[key] != nil, !deck.message.isEmpty {
                     log.info("Status: \(deck.message)", device: deck.name)
                 }
                 deckMessages[key] = deck.message
@@ -193,7 +193,7 @@ final class HardwareMonitor {
         }
         for deck in workspace.hyperdecks {
             let key = "hyperdeck:\(deck.id)"
-            lines.append("  HyperDeck  \(deck.name): \(deck.connectionState.rawValue) \(deck.host) drops=\(tracker.drops(key)) “\(deck.message)”")
+            lines.append("  HyperDeck  \(deck.name): \(deck.statusText) \(deck.host) drops=\(tracker.drops(key)) “\(deck.message)”")
         }
         if workspace.atems.isEmpty && workspace.routers.isEmpty && workspace.hyperdecks.isEmpty {
             lines.append("  (none)")
