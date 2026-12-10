@@ -166,7 +166,7 @@ final class VideoStandardSwitcher {
 
     /// ATEM CNTRL's report is a header line plus fixed-width columns per item. Keep the item
     /// lines, with each column run joined by " · ": "video standard · 1080p30 · confirmed · Outputs re-synced."
-    static func reportText(summary: String, detail: String) -> String {
+    nonisolated static func reportText(summary: String, detail: String) -> String {
         let lines = detail.split(separator: "\n").dropFirst().map { line in
             line.split(separator: " ", omittingEmptySubsequences: false)
                 .map(String.init)
