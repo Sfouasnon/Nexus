@@ -495,9 +495,14 @@ final class NexusApp: NSObject, NSApplicationDelegate {
                 // With --preview-standard, capture the Video Standard sheet instead of the window.
                 let view = window.attachedSheet?.contentView ?? window.contentView!
                 view.layoutSubtreeIfNeeded()
-                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+                if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+                } else {
+                    FileHandle.standardError.write(Data("capture failed\n".utf8))
+                }
+                // A capture run always quits, even with a sheet open (terminate can stall on one).
+                if window.attachedSheet != nil { exit(0) }
                 NSApp.terminate(nil)
             }
         }
