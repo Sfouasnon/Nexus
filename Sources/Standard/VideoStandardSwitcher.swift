@@ -164,6 +164,23 @@ final class VideoStandardSwitcher {
         phase = .finished
     }
 
+    /// ATEM CNTRL's report is a header line plus fixed-width columns per item. Keep the item
+    /// lines, with each column run joined by " · ": "video standard · 1080p30 · confirmed · Outputs re-synced."
+    static func reportText(summary: String, detail: String) -> String {
+        let lines = detail.split(separator: "\n").dropFirst().map { line in
+            line.split(separator: " ", omittingEmptySubsequences: false)
+                .map(String.init)
+                .reduce(into: [String]()) { cols, word in
+                    if word.isEmpty { if cols.last != "" { cols.append("") } }
+                    else if let last = cols.last, !last.isEmpty { cols[cols.count - 1] = last + " " + word }
+                    else { cols.append(word) }
+                }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+        }.filter { !$0.isEmpty }
+        return lines.isEmpty ? summary : lines.joined(separator: "\n")
+    }
+
     private static func applyATEM(bridge: NexusBridge, device: StandardDevice, wire: String, address: String) async -> StandardResult {
         // An addressed atem-setup/1 file: if the tab reconnected elsewhere since review, nothing is sent.
         var setup: [String: Any] = ["schema": "atem-setup/1", "name": "Nexus video standard", "videoMode": wire]
@@ -173,12 +190,11 @@ final class VideoStandardSwitcher {
         }
         return await withCheckedContinuation { continuation in
             bridge.applySetupJSON(json, session: 0) { succeeded, summary, detail in
-                let text = detail.isEmpty ? summary : "\(summary) \(detail)"
-                let unchanged = text.localizedCaseInsensitiveContains("unchanged") && succeeded
+                let unchanged = succeeded && summary.hasSuffix("unchanged") && !summary.contains(",")
                 continuation.resume(returning: StandardResult(
                     device: device,
                     status: succeeded ? (unchanged ? .unchanged : .confirmed) : .failed,
-                    detail: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    detail: Self.reportText(summary: summary, detail: detail)))
             }
         }
     }
