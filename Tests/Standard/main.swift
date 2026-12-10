@@ -28,6 +28,7 @@ let extreme = HyperDeckVideoStandard.options(model: "HyperDeck Extreme 8K HDR", 
 check(std("2160p23.98").spelling(in: extreme) == "2160p23.98", "Extreme 8K: first matching spelling")
 check(std("1080p29.97").spelling(in: extreme) == "1080p2997", "Extreme 8K: 1080p2997")
 check(std("4320p24").spelling(in: extreme) == "4320p24", "Extreme 8K offers 8K")
+check(std("1080p59.94").spelling(in: extreme) == "1080p5994" && std("1080p50").spelling(in: extreme) == "1080p50", "Extreme 8K offers 1080p50 and 1080p59.94")
 let mini = HyperDeckVideoStandard.options(model: "HyperDeck Studio HD Mini", current: nil)
 check(std("2160p23.98").spelling(in: mini) == nil, "HD Mini has no UHD")
 

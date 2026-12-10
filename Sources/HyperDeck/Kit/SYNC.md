@@ -7,5 +7,4 @@ app's `Sources/HyperDeckCNTRL/DeckView.swift` without `import HyperDeckKit`, plu
 
 Fix bugs in HyperDeck CNTRL first, then copy the files here again. Don't edit them in Nexus.
 
-Copied from: `claude/project-thread-i55ygu` @ f018d90 (HyperDeck CNTRL PR 4, video standard picker).
-Re-copy from `main` once PR 4 merges.
+Copied from: `main` @ 821665e (HyperDeck CNTRL PR 4 merged).

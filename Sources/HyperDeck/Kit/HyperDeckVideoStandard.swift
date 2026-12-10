@@ -9,7 +9,7 @@ public enum HyperDeckVideoStandard {
     static let hd = [
         "720p50", "720p5994", "720p60",
         "1080i50", "1080i5994", "1080i60",
-        "1080p23976", "1080p24", "1080p25", "1080p2997", "1080p30", "1080p60",
+        "1080p23976", "1080p24", "1080p25", "1080p2997", "1080p30", "1080p50", "1080p5994", "1080p60",
     ]
     static let sd = ["NTSC", "PAL", "NTSCp", "PALp"]
     static let uhd = [
