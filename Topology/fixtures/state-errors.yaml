@@ -1,0 +1,45 @@
+# Test fixture, not a show: one of each target-state mistake. `topo.py golden` prints
+# what both engines say about it (golden/state-errors.txt).
+project: state-errors
+label: Target-state mistakes (test fixture)
+rig: hercules-stage
+showtype: volumetric
+
+cameras:
+  count: 42
+  model: red.komodo-x
+  id: "kx{n:02}"
+  name: "{bank}{pos} Cam"
+  bank_size: 4
+  group: array
+  wiring:
+    - {range: [1, 36],  to: atem1, first_input: 1,  evidence: diagram}
+    - {range: [37, 42], to: atem2, first_input: 9,  evidence: planned}
+
+composites:
+  atem1.mv1: {name: ATEM1 Multi 1, group: multiviews}
+  atem1.mv2: {name: ATEM1 Multi 2, group: multiviews}
+  atem1.mv3: {name: ATEM1 Multi 3, group: multiviews}
+
+internal_sources:
+  atem1: [program, clean1]
+  atem2: [program]
+
+state:
+  standard: 2160p23.976
+  names:
+    atem1.in1: AA Cam
+    atem1.aux5: A name far too long for an ATEM
+    hd1.in1: Deck in
+    cart.vh.in99: Nowhere
+    cart.vh.out5: Client Monitor
+  multiviews:
+    atem1.mv1: {layout: sideways}
+    atem1.mv4: {windows: {1: kx40, 17: kx01, 2: kx99}}
+    atem1.aux1: {layout: 15}
+  routes:
+    cart.vh.out6: kx99
+    cart.vh.out7: kx05
+  decks:
+    hd1: {file_format: ProRes HQ, video_input: SDI-12G, shuttle: fast}
+    atem1: {record_prefix: X_}
