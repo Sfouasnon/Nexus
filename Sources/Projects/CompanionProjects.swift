@@ -24,11 +24,11 @@ final class CompanionProjects {
     @ObservationIgnored private let defaults: UserDefaults
 
     init(isLive: @escaping () -> Bool, showID: @escaping () -> String?,
-         links: CRLinkStore = CRLinkStore(url: SurfaceController.supportDir.appendingPathComponent("companion-links.json")),
+         links: CRLinkStore? = nil,
          defaults: UserDefaults = .standard) {
         self.isLiveCheck = isLive
         self.showID = showID
-        self.links = links
+        self.links = links ?? CRLinkStore(url: SurfaceController.supportDir.appendingPathComponent("companion-links.json"))
         self.defaults = defaults
     }
 

@@ -59,11 +59,12 @@ final class Recorder: @unchecked Sendable {
 }
 func fake(_ r: Recorder) -> CRClient.Transport {
     { request in
-        r.lock.lock(); defer { r.lock.unlock() }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let path = request.url!.path
-        r.requests.append((request.httpMethod ?? "GET", path, body))
-        let (status, text) = r.answers[path] ?? (200, #"{"ok":true}"#)
+        let (status, text): (Int, String) = r.lock.withLock {
+            r.requests.append((request.httpMethod ?? "GET", path, body))
+            return r.answers[path] ?? (200, #"{"ok":true}"#)
+        }
         return (status, Data(text.utf8))
     }
 }
