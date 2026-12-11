@@ -84,7 +84,7 @@ struct RigReader {
         for d in devs { chosen[d.id] = .some(nil) }
         for d in devs {
             guard let h = d.host, !h.isEmpty,
-                  let t = tabs.first(where: { address($0) == h && !used.contains(ObjectIdentifier($0)) }) else { continue }
+                  let t = tabs.first(where: { sameAddress(address($0), h) && !used.contains(ObjectIdentifier($0)) }) else { continue }
             used.insert(ObjectIdentifier(t))
             chosen[d.id] = (t, "by address \(h)")
         }
@@ -95,6 +95,12 @@ struct RigReader {
             chosen[d.id] = (t, "BY ORDER (project says \(d.host ?? "no address")\(at))")
         }
         return chosen
+    }
+
+    /// Addresses match ignoring case and an IPv6-style interface scope ("172.20.114.84%en8").
+    nonisolated static func sameAddress(_ a: String, _ b: String) -> Bool {
+        func bare(_ s: String) -> String { String(s.split(separator: "%", maxSplits: 1).first ?? "").lowercased() }
+        return !a.isEmpty && bare(a) == bare(b)
     }
 
     /// A Switcher SDK source id as a model port on `dev`.
