@@ -24,9 +24,9 @@ final class RigStateModel {
     @ObservationIgnored let topologyDir: URL
     @ObservationIgnored private let appVersion: String
 
-    init(workspace: Workspace, topologyDir: URL = SurfaceController.topologyDir()) {
+    init(workspace: Workspace, topologyDir: URL? = nil) {
         self.workspace = workspace
-        self.topologyDir = topologyDir
+        self.topologyDir = topologyDir ?? SurfaceController.topologyDir()
         appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         project = UserDefaults.standard.string(forKey: "nexus.rig.project") ?? ""
         refreshProjects()
