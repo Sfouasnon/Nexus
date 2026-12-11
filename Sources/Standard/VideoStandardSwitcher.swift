@@ -67,11 +67,17 @@ final class VideoStandardSwitcher {
         StandardPlan.make(standard, devices: devices(), showLive: isLive())
     }
 
-    /// The open Stream Deck v2 project and the standard it asks for (`standard:` in its YAML).
+    /// The open Stream Deck v2 project and the standard it asks for: its target state's
+    /// `standard` (rig default, show type, then project `state:`), or a top-level
+    /// `standard:` in the project YAML.
     func projectStandard() -> (project: String, standard: VideoStandard)? {
         guard let projectID = projectID() else { return nil }
-        let url = SurfaceController.topologyDir()
-            .appendingPathComponent("json/projects/\(projectID).json")
+        let jsonDir = SurfaceController.topologyDir().appendingPathComponent("json")
+        if let topo = try? TopologyLoader(root: jsonDir).project(projectID),
+           let text = topo.target.standard?.value, let standard = VideoStandard(text) {
+            return (projectID, standard)
+        }
+        let url = jsonDir.appendingPathComponent("projects/\(projectID).json")
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = object["standard"] as? String,

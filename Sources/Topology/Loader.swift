@@ -99,6 +99,20 @@ struct TopologyLoader {
         let lib = try library()
         var topo = Topology(project: proj["project"]?.pythonString ?? "")
         topo.label = proj["label"]?.pythonString ?? ""
+        // A project may stand on a rig (permanent cabling + house default) and a show type
+        // (what a kind of show changes). Rig parts load first, then the project's own.
+        var rig = JSONValue.null, showtype = JSONValue.null
+        if let r = proj["rig"], r.truthy {
+            topo.rig = r.pythonString
+            rig = try loadJSON("rigs/\(r.pythonString).json")
+        }
+        if let s = proj["showtype"], s.truthy {
+            topo.showtype = s.pythonString
+            showtype = try loadJSON("showtypes/\(s.pythonString).json")
+        }
+        func both(_ key: String) -> OrderedMap<JSONValue> {
+            (rig[key]?.object ?? OrderedMap()).merging(proj[key]?.object ?? OrderedMap())
+        }
 
         func addDevice(_ id: String, _ model: String, _ label: String?, _ host: String?, _ look: String?) {
             let spec: EquipmentSpec
@@ -112,7 +126,7 @@ struct TopologyLoader {
                                           host: host, look: look)
         }
 
-        let workstations = proj["workstations"]?.object ?? OrderedMap()
+        let workstations = both("workstations")
         // Workstations are namespaced by their alias in the project: cart.vh, cart.lutbox_a ...
         for (alias, ref) in workstations {
             let ws = try workstation(ref["use"]?.string ?? "")
@@ -138,7 +152,7 @@ struct TopologyLoader {
             }
         }
 
-        for (devID, d) in proj["devices"]?.object ?? OrderedMap() {
+        for (devID, d) in both("devices") {
             addDevice(devID, d["model"]?.string ?? "", d["label"]?.string, d["host"]?.string, d["look"]?.string)
         }
 
@@ -205,7 +219,7 @@ struct TopologyLoader {
             }
         }
 
-        for w in proj["wires"]?.array ?? [] {
+        for w in (rig["wires"]?.array ?? []) + (proj["wires"]?.array ?? []) {
             topo.wires.append(TopoWire(src: w["from"]?.string ?? "", dst: w["to"]?.string ?? "",
                                        evidence: w["evidence"]?.string ?? "declared",
                                        replaces: w["replaces"].flatMap { $0.isNull ? nil : $0.pythonString }))
@@ -223,13 +237,13 @@ struct TopologyLoader {
             topo.wires.append(TopoWire(src: "\(devID).out1", dst: ins.ret, evidence: "insert"))
         }
 
-        for (port, meta) in proj["destinations"]?.object ?? OrderedMap() {
+        for (port, meta) in both("destinations") {
             topo.destinations[port] = TopoDestination(port: port, raw: meta.object ?? OrderedMap())
         }
         for (id, v) in proj["views"]?.object ?? OrderedMap() {
             topo.views[id] = TopoView(id: id, raw: v.object ?? OrderedMap())
         }
-        for (res, src) in proj["pinned"]?.object ?? OrderedMap() {
+        for (res, src) in both("pinned") {
             topo.pinned[res] = src.pythonString
         }
         for (alias, ref) in workstations {
@@ -238,6 +252,7 @@ struct TopologyLoader {
             }
         }
         topo.validate()
+        topo.loadState([("default", rig["default"]), ("showtype", showtype["state"]), ("project", proj["state"])])
         return topo
     }
 

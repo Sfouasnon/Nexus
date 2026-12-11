@@ -144,8 +144,13 @@ struct Topology: Equatable {
     var inserts = OrderedMap<TopoInsert>()
     var views = OrderedMap<TopoView>()
     var issues: [TopoIssue] = []
-    /// Fixed-duty resources: resource -> the only source allowed on it.
-    var pinned: [String: String] = [:]
+    /// Fixed-duty resources: resource -> the only source allowed on it (rig pins first).
+    var pinned = OrderedMap<String>()
+    /// The rig and show type the project stands on, if any (`rigs/`, `showtypes/`).
+    var rig: String? = nil
+    var showtype: String? = nil
+    /// What a reset to this project sets on the rig (TargetState.swift).
+    var target = TopoTargetState()
 
     var hasErrors: Bool { issues.contains { $0.level == .error } }
 

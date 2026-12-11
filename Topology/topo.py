@@ -8,6 +8,7 @@ device commands against a simulated live state.
     python3 topo.py validate projects/hercules.yaml --cameras 42
     python3 topo.py demo
     python3 topo.py loadtest projects/hercules-rebuild.yaml
+    python3 topo.py state projects/hercules-rebuild.yaml
     python3 topo.py tojson      # YAML -> json/ for the Swift loader
     python3 topo.py golden      # reference outputs -> golden/ for Swift tests
 """
@@ -91,6 +92,9 @@ class Topology:
     views: dict[str, dict] = field(default_factory=dict)
     issues: list[tuple[str, str]] = field(default_factory=list)
     pinned: dict[str, str] = field(default_factory=dict)       # resource -> the only source allowed on it
+    rig: str | None = None
+    showtype: str | None = None
+    target: "TargetState | None" = None                         # what a reset to this project sets
 
     def warn(self, msg): self.issues.append(("WARN", msg))
     def error(self, msg): self.issues.append(("ERROR", msg))
@@ -100,6 +104,12 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
     lib = load_yaml(ROOT / "library" / "equipment.yaml")["models"]
     proj = load_yaml(path)
     topo = Topology(project=proj["project"])
+    # A project may stand on a rig (permanent cabling + house default) and a show type
+    # (what a kind of show changes). Rig parts load first, then the project's own.
+    rig = load_yaml(ROOT / "rigs" / f"{proj['rig']}.yaml") if proj.get("rig") else {}
+    showtype = load_yaml(ROOT / "showtypes" / f"{proj['showtype']}.yaml") if proj.get("showtype") else {}
+    topo.rig, topo.showtype = proj.get("rig"), proj.get("showtype")
+    workstations = {**(rig.get("workstations") or {}), **(proj.get("workstations") or {})}
 
     def add_device(dev_id, model, label=None, host=None, look=None):
         if model not in lib:
@@ -110,7 +120,7 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
         topo.devices[dev_id] = Device(dev_id, model, spec, label or dev_id, host, look)
 
     # Workstations are namespaced by their alias in the project: cart.vh, cart.lutbox_a ...
-    for alias, ws_ref in (proj.get("workstations") or {}).items():
+    for alias, ws_ref in workstations.items():
         ws = load_workstation(ws_ref["use"])
         pre = f"{alias}."
         for dev_id, d in ws.get("devices", {}).items():
@@ -126,7 +136,7 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
             topo.inserts[pre + ins_id] = {**ins, "send": pre + ins["send"],
                                          "return": pre + ins["return"], "filled_by": None}
 
-    for dev_id, d in (proj.get("devices") or {}).items():
+    for dev_id, d in {**(rig.get("devices") or {}), **(proj.get("devices") or {})}.items():
         add_device(dev_id, d["model"], d.get("label"), d.get("host"), d.get("look"))
 
     cams = proj.get("cameras")
@@ -171,7 +181,7 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
                                                "name": f"{dev.label} {table[n - 1][1]['label']}",
                                                "group": "feeds"}
 
-    for w in proj.get("wires") or []:
+    for w in (rig.get("wires") or []) + (proj.get("wires") or []):
         topo.wires.append(Wire(w["from"], w["to"], w.get("evidence", "declared"), w.get("replaces")))
 
     for ins_id, dev_id in (proj.get("fill_inserts") or {}).items():
@@ -183,14 +193,16 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
         topo.wires.append(Wire(ins["send"], f"{dev_id}.in1", "insert"))
         topo.wires.append(Wire(f"{dev_id}.out1", ins["return"], "insert"))
 
-    for port, meta in (proj.get("destinations") or {}).items():
+    for port, meta in {**(rig.get("destinations") or {}), **(proj.get("destinations") or {})}.items():
         topo.destinations[port] = meta
     topo.views = proj.get("views") or {}
-    topo.pinned = proj.get("pinned") or {}
-    for alias, ws_ref in (proj.get("workstations") or {}).items():
+    topo.pinned = {**(rig.get("pinned") or {}), **(proj.get("pinned") or {})}
+    for alias, ws_ref in workstations.items():
         if ws_ref.get("check"):
             topo.warn(f"workstation {alias}: {ws_ref['check']}")
     validate(topo)
+    load_state(topo, [("default", rig.get("default")), ("showtype", showtype.get("state")),
+                      ("project", proj.get("state"))])
     return topo
 
 
@@ -507,6 +519,235 @@ def commit(topo: Topology, state: State, source: str, dest: str, plan: Plan, tra
                 state.carries.pop(res, None)
 
 
+# ------------------------------------------------------------------ target state
+#
+# What a reset to this project sets on the rig: the rig's `default:`, then the show
+# type's `state:`, then the project's `state:`, merged key by key. Each value remembers
+# the layer it came from. Planning only: nothing here talks to hardware.
+
+STANDARD_RE = re.compile(r"^(720p|1080[pi]|2160p|4320p)(23\.98|24|25|29\.97|30|47\.95|48|50|59\.94|60)$")
+MV_LAYOUTS = ("programTop", "programBottom", "programLeft", "programRight")
+DECK_SETTINGS = {                      # HyperDeck `configuration:` values (verify on hardware)
+    "record_prefix": None,             # any text; {date} becomes YYYYMMDD when the reset runs
+    "video_input": ("SDI", "HDMI", "optical"),
+    "timecode_input": ("external", "embedded", "preset", "clip"),
+}
+ATEM_NAME_MAX = 20
+PORT_KIND_ORDER = {"in": 0, "out": 1, "aux": 2, "mv": 3, "int": 4}
+
+
+@dataclass
+class TargetState:
+    standard: tuple | None = None                                  # (value, layer)
+    names: dict[str, tuple] = field(default_factory=dict)          # port -> (text, layer)
+    routes: dict[str, tuple] = field(default_factory=dict)         # destination -> (source, layer)
+    multiviews: dict[str, dict] = field(default_factory=dict)      # mv -> {layout: (v, layer), windows: {n: (src, layer)}}
+    decks: dict[str, dict] = field(default_factory=dict)           # device -> {setting: (value, layer)}
+    plans: dict[str, Plan] = field(default_factory=dict)           # destination -> resolved route
+
+
+def merge_state(layers) -> TargetState:
+    t = TargetState()
+    for layer, block in layers:
+        block = block or {}
+        if block.get("standard") is not None:
+            t.standard = (str(block["standard"]), layer)
+        for port, text in (block.get("names") or {}).items():
+            t.names[port] = (str(text), layer)
+        for dest, src in (block.get("routes") or {}).items():
+            t.routes[dest] = (str(src), layer)
+        for mv, spec in (block.get("multiviews") or {}).items():
+            cur = t.multiviews.setdefault(mv, {"layout": None, "windows": {}})
+            spec = spec or {}
+            if spec.get("layout") is not None:
+                cur["layout"] = (spec["layout"], layer)
+            wins = spec.get("windows") or {}
+            items = enumerate(wins, 1) if isinstance(wins, list) else ((int(k), v) for k, v in wins.items())
+            for n, src in items:
+                cur["windows"][n] = (str(src), layer)
+        for dev, settings in (block.get("decks") or {}).items():
+            cur = t.decks.setdefault(dev, {})
+            for k, v in (settings or {}).items():
+                cur[k] = (str(v), layer)
+    return t
+
+
+def _feeds_switcher(topo: Topology, source: str, dev: Device) -> bool:
+    """True if `source` can be picked on `dev`: cabled into one of its inputs, or its own."""
+    port = topo.sources[source]["port"]
+    if port.startswith(dev.id + ".int"):
+        return True
+    return any(w.src == port and w.dst.startswith(dev.id + ".in") for w in topo.wires)
+
+
+def load_state(topo: Topology, layers):
+    t = topo.target = merge_state(layers)
+    if t.standard and not STANDARD_RE.match(t.standard[0]):
+        topo.error(f"state ({t.standard[1]}): standard {t.standard[0]} is not a video standard "
+                   f"Nexus knows (e.g. 2160p23.98)")
+    for port, (text, layer) in t.names.items():
+        info = port_info(topo, port)
+        if info is None:
+            topo.error(f"state ({layer}): names: no port {port}")
+            continue
+        dev, kind, _ = info
+        driver = dev.spec.get("driver")
+        if driver == "atem" and kind == "in":
+            topo.error(f"state ({layer}): names: {port} is an ATEM input; ATEM input names stay "
+                       f"generic on the switcher (Nexus Space #4)")
+        elif driver not in ("atem", "videohub"):
+            topo.error(f"state ({layer}): names: {dev.label} has no port names Nexus can set")
+    for mv, spec in t.multiviews.items():
+        info = port_info(topo, mv)
+        if info is None or info[1] != "mv":
+            topo.error(f"state: multiviews: no multiview {mv}")
+            continue
+        dev = info[0]
+        if spec["layout"] is not None:
+            v, layer = spec["layout"]
+            ok = v in MV_LAYOUTS if isinstance(v, str) else (isinstance(v, int) and 0 <= v <= 15)
+            if not ok:
+                topo.error(f"state ({layer}): {mv}: layout {v} is not programTop, programBottom, "
+                           f"programLeft, programRight or 0-15")
+        count = (dev.spec.get("composites") or {}).get("windows", 16)
+        for n, (src, layer) in spec["windows"].items():
+            if not 1 <= n <= count:
+                topo.error(f"state ({layer}): {mv}: no window {n} (1-{count})")
+            elif src not in topo.sources:
+                topo.error(f"state ({layer}): {mv} window {n}: unknown source {src}")
+            elif not _feeds_switcher(topo, src, dev):
+                topo.error(f"state ({layer}): {mv} window {n}: {topo.sources[src]['name']} "
+                           f"is not an input of {dev.label}")
+    st = State()
+    for dest, (src, layer) in t.routes.items():
+        plan = resolve(topo, st, src, dest)
+        if not plan.ok:
+            topo.error(f"state ({layer}): route {src} -> {dest} refused: {plan.reason}")
+            continue
+        commit(topo, st, src, dest, plan)
+        t.plans[dest] = plan
+    for dev_id, settings in t.decks.items():
+        dev = topo.devices.get(dev_id)
+        if dev is None or dev.spec.get("driver") != "hyperdeck":
+            topo.error(f"state: decks: {dev_id} is not a HyperDeck")
+            continue
+        for key, (v, layer) in settings.items():
+            if key == "file_format":
+                topo.error(f"state ({layer}): {dev_id}: file_format is set by deck setup, not by a "
+                           f"reset (it can reboot the deck)")
+            elif key not in DECK_SETTINGS:
+                topo.error(f"state ({layer}): {dev_id}: unknown deck setting {key}")
+            elif DECK_SETTINGS[key] and v not in DECK_SETTINGS[key]:
+                topo.error(f"state ({layer}): {dev_id}: {key} {v} is not one of "
+                           f"{', '.join(DECK_SETTINGS[key])}")
+    for port, (text, origin) in target_names(topo):
+        dev = port_info(topo, port)[0]
+        if dev.spec.get("driver") == "atem" and (not 1 <= len(text) <= ATEM_NAME_MAX
+                                                 or not all(" " <= c <= "~" for c in text)):
+            topo.error(f"state ({origin}): name '{text}' for {port} must be 1-{ATEM_NAME_MAX} "
+                       f"printable ASCII characters on an ATEM")
+
+
+def _port_label(topo: Topology, port: str) -> str:
+    """A device port as people say it: 'ATEM 1 Aux 1', or 'Cart LUT box A' when it has one."""
+    dev, kind, num = port_info(topo, port)
+    if kind in ("in", "out") and num == 1 and port_info(topo, f"{dev.id}.{kind}2") is None:
+        return dev.label
+    word = {"in": "In", "out": "Out", "aux": "Aux", "mv": "MV", "int": "Int"}[kind]
+    return f"{dev.label} {word} {num}"
+
+
+def _derived_name(topo: Topology, port: str):
+    """The label a port gets when no layer names it, and why. None: Nexus leaves it alone."""
+    dev, kind, _ = port_info(topo, port)
+    if dev.spec.get("behaviour") == "matrix" and kind == "in":
+        w = topo._fed_by.get(port)
+        src = next((s for s in topo.sources.values() if w and s["port"] == w.src), None)
+        if src and w.evidence not in ("workstation", "insert"):
+            return src["name"], "source"
+        if port in topo.inputs_meta:
+            return topo.inputs_meta[port]["label"], "workstation"
+        if src:
+            return src["name"], "source"
+        if w:
+            return _port_label(topo, w.src), "wire"
+        return None
+    if dev.spec.get("behaviour") == "matrix" and kind == "out":
+        if port in topo.destinations:
+            return topo.destinations[port]["label"], "destination"
+        w = next((w for w in topo.wires if w.src == port), None)
+        return (_port_label(topo, w.dst), "wire") if w else None
+    if kind == "aux":
+        w = next((w for w in topo.wires if w.src == port), None)
+        if w and w.dst in topo.destinations:
+            return topo.destinations[w.dst]["label"], "destination"
+    return None
+
+
+def target_names(topo: Topology):
+    """Every port name a reset sets, device by device, as (port, (text, origin))."""
+    t = topo.target
+    out = []
+    for dev in topo.devices.values():
+        ports = [p for p in t.names if p.rsplit(".", 1)[0] == dev.id and port_info(topo, p)]
+        spec = dev.spec
+        if spec.get("behaviour") == "matrix":
+            ports += [f"{dev.id}.in{n}" for n in range(1, spec["inputs"] + 1)]
+            ports += [f"{dev.id}.out{n}" for n in range(1, spec["outputs"] + 1)]
+        if spec.get("driver") == "atem":
+            ports += [f"{dev.id}.aux{n}" for n in range(1, (spec.get("selectors") or {}).get("count", 0) + 1)]
+        seen = set()
+        ordered = []
+        for p in ports:
+            if p not in seen:
+                seen.add(p)
+                ordered.append(p)
+        ordered.sort(key=lambda p: (PORT_KIND_ORDER[port_info(topo, p)[1]], port_info(topo, p)[2]))
+        for p in ordered:
+            if p in t.names:
+                out.append((p, t.names[p]))
+                continue
+            d = _derived_name(topo, p)
+            if d:
+                out.append((p, d))
+    return out
+
+
+def run_state_errors():
+    """One of each target-state mistake, so both engines word them the same way."""
+    print_state(load_project(ROOT / "fixtures/state-errors.yaml"))
+
+
+def print_state(topo: Topology):
+    """The reset target, as the golden files and Swift print it."""
+    t = topo.target
+    print(f"{topo.project}: rig {topo.rig or '-'}, show type {topo.showtype or '-'}")
+    if t.standard:
+        print(f"standard: {t.standard[0]} ({t.standard[1]})")
+    print("names:")
+    for port, (text, origin) in target_names(topo):
+        print(f"  {port}  {text} ({origin})")
+    print("multiviews:")
+    for mv, spec in t.multiviews.items():
+        layout = f" layout {spec['layout'][0]} ({spec['layout'][1]})" if spec["layout"] else ""
+        wins = ", ".join(f"{n} {topo.sources[s]['name'] if s in topo.sources else s}"
+                         for n, (s, _) in sorted(spec["windows"].items()))
+        print(f"  {mv}{layout}: {wins}")
+    print("routes:")
+    for dest, (src, layer) in t.routes.items():
+        name = topo.sources[src]["name"] if src in topo.sources else src
+        plan = t.plans.get(dest)
+        via = f" via {', '.join(plan.resources)}" if plan else " REFUSED"
+        print(f"  {dest} <- {name} ({layer}){via}")
+    for res, src in topo.pinned.items():
+        name = topo.sources[src]["name"] if src in topo.sources else src
+        print(f"  {res} <- {name} (pinned)")
+    print("decks:")
+    for dev, settings in t.decks.items():
+        print(f"  {dev}: " + ", ".join(f"{k} {v} ({layer})" for k, (v, layer) in settings.items()))
+    print_issues(topo)
+
+
 # ------------------------------------------------------------------------ CLI
 
 def print_issues(topo: Topology):
@@ -712,6 +953,9 @@ def write_golden(out_dir: Path):
         "demo.txt": run_demo,
         "refusals.txt": run_refusals,
         "internal.txt": run_internal,
+        "state-hercules-rebuild.txt": lambda: print_state(load_project(ROOT / "projects/hercules-rebuild.yaml")),
+        "state-example-3cam.txt": lambda: print_state(load_project(ROOT / "projects/example-3cam.yaml")),
+        "state-errors.txt": run_state_errors,
     }
     for name, fn in jobs.items():
         buf = io.StringIO()
@@ -728,6 +972,8 @@ def main():
     v.add_argument("project")
     v.add_argument("--cameras", type=int)
     sub.add_parser("demo")
+    sp = sub.add_parser("state", help="what a reset to this project sets on the rig")
+    sp.add_argument("project")
     lt = sub.add_parser("loadtest")
     lt.add_argument("project")
     sub.add_parser("tojson", help="mirror YAML as JSON into json/")
@@ -739,6 +985,10 @@ def main():
     if args.cmd == "golden":
         write_golden(ROOT / "golden")
         return
+    if args.cmd == "state":
+        topo = load_project(Path(args.project).resolve())
+        print_state(topo)
+        sys.exit(1 if any(l == "ERROR" for l, _ in topo.issues) else 0)
     if args.cmd == "loadtest":
         run_load_test(Path(args.project).resolve())
         return

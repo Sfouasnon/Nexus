@@ -9,14 +9,10 @@
 project: hercules-rebuild
 label: Hercules 4D Volumetric Capture -- rebuilt for Nexus (PLANNED)
 
-workstations:
-  cart: {use: smartcart-40.technoprops, host: 172.20.114.84, evidence: confirmed}
-
-devices:
-  atem1: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.187, label: ATEM 1}
-  atem2: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.188, label: ATEM 2}
-  hd1:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.184, label: HyperDeck 1}
-  hd2:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.185, label: HyperDeck 2}
+# The stage's permanent cabling (cart, ATEMs, decks, returns, recording) is the rig.
+# The show type carries what every volumetric show sets on it (multiviews, monitor routes).
+rig: hercules-stage
+showtype: volumetric
 
 # Camera array as DATA. 36 -> 42 is a change to `count` (and a wiring rule for 37+).
 cameras:
@@ -42,48 +38,8 @@ wires:
   - {from: wit3.out1, to: atem2.in3, evidence: diagram}
   - {from: wit4.out1, to: atem2.in4, evidence: diagram}
 
-  # Multiview loopbacks stay as drawn: ATEM 1 MV1-4 -> its own inputs 37-40.
-  - {from: atem1.mv1, to: atem1.in37, evidence: diagram}
-  - {from: atem1.mv2, to: atem1.in38, evidence: diagram}
-  - {from: atem1.mv3, to: atem1.in39, evidence: diagram}
-  - {from: atem1.mv4, to: atem1.in40, evidence: diagram}
-  # REBUILD: ATEM 2 gets ATEM 1's multis from ATEM 1 Aux 20-23 (which select
-  # inputs 37-40), not from the MV outputs directly. No DA needed.
-  - {from: atem1.aux20, to: atem2.in5, evidence: planned}
-  - {from: atem1.aux21, to: atem2.in6, evidence: planned}
-  - {from: atem1.aux22, to: atem2.in7, evidence: planned}
-  - {from: atem1.aux23, to: atem2.in8, evidence: planned}
-
-  # REBUILD: returns land on the Technoprops cart's uncabled inputs 30-40,
-  # so the cart standard (5OC/7OC, LUT and Decimator loops) is left intact.
-  - {from: atem1.aux1, to: cart.vh.in30, evidence: planned}
-  - {from: atem1.aux2, to: cart.vh.in31, evidence: planned}
-  - {from: atem1.aux3, to: cart.vh.in32, evidence: planned}
-  - {from: atem1.aux4, to: cart.vh.in33, evidence: planned}
-  - {from: atem1.aux5, to: cart.vh.in34, evidence: planned}
-  - {from: atem1.aux6, to: cart.vh.in35, evidence: planned}
-  - {from: atem1.aux7, to: cart.vh.in36, evidence: planned}
-  - {from: atem1.aux8, to: cart.vh.in37, evidence: planned}
-  - {from: atem2.aux1, to: cart.vh.in38, evidence: planned}
-  - {from: atem2.aux2, to: cart.vh.in39, evidence: planned}
-  - {from: atem2.aux3, to: cart.vh.in40, evidence: planned}
-
-  # Recording
-  - {from: atem1.aux24, to: hd1.in1, evidence: diagram}
-  - {from: atem2.aux24, to: hd2.in1, evidence: diagram}
-
-# Fixed-duty auxes: the resolver may never re-source these.
-pinned:
-  atem1.aux20: atem1.mv1
-  atem1.aux21: atem1.mv2
-  atem1.aux22: atem1.mv3
-  atem1.aux23: atem1.mv4
-
-destinations:
-  hd1.in1: {label: HyperDeck 1 record, kind: recorder, protect: while_recording}
-  hd2.in1: {label: HyperDeck 2 record, kind: recorder, protect: while_recording}
-  # Floor Monitors 1-3, Front of House, Peacock distro: fed from the Videohub
-  # in the diagram, output numbers unknown.
+# Floor Monitors 1-3, Front of House, Peacock distro: fed from the Videohub
+# in the diagram, output numbers unknown.
 todo_destinations: [Floor Monitor 1, Floor Monitor 2, Floor Monitor 3, Front of House Monitor, Peacock House Video Distro]
 
 # Each ATEM's multiviews are offered as sources in their own right.
@@ -108,3 +64,11 @@ views:
                    groups: [array, multiviews, witcams, feeds], replaces_pages: "Add' 1 82-92"}
   addl_2:         {destination: cart.vh.out9, label: "Add'l 2",
                    groups: [array, multiviews, witcams, feeds], replaces_pages: "Add' 2 71-81"}
+
+# This show's own changes on top of the rig default and the volumetric show type.
+# Clip names follow REDConductor's pattern deck_project_YYYYMMDD_NNNN; {date} is filled
+# in when the reset runs, and the deck adds the 4-digit counter.
+state:
+  decks:
+    hd1: {record_prefix: "Hyperdeck1_Hercules_{date}_"}
+    hd2: {record_prefix: "Hyperdeck2_Hercules_{date}_"}

@@ -1,0 +1,71 @@
+# Hercules stage rig: everything that is cabled and stays cabled between shows.
+# A project names its rig (`rig: hercules-stage`); the rig's workstations, devices,
+# wires, destinations and pins load first, then the project's own.
+#
+# `default:` is the house state the rig returns to on "Reset to Default". It is meant
+# to be captured from the live rig once (Capture Rig Default, not built yet), then edited.
+# The values below are placeholders until that capture exists.
+#
+# Evidence key: see projects/hercules-rebuild.yaml. Nothing here is cable-verified.
+rig: hercules-stage
+label: Hercules stage (Technoprops cart, 2 Constellation 8K, 2 HyperDeck Extreme 8K)
+
+workstations:
+  cart: {use: smartcart-40.technoprops, host: 172.20.114.84, evidence: confirmed}
+
+devices:
+  atem1: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.187, label: ATEM 1}
+  atem2: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.188, label: ATEM 2}
+  hd1:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.184, label: HyperDeck 1}
+  hd2:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.185, label: HyperDeck 2}
+
+wires:
+  # Multiview loopbacks stay as drawn: ATEM 1 MV1-4 -> its own inputs 37-40.
+  - {from: atem1.mv1, to: atem1.in37, evidence: diagram}
+  - {from: atem1.mv2, to: atem1.in38, evidence: diagram}
+  - {from: atem1.mv3, to: atem1.in39, evidence: diagram}
+  - {from: atem1.mv4, to: atem1.in40, evidence: diagram}
+  # REBUILD: ATEM 2 gets ATEM 1's multis from ATEM 1 Aux 20-23 (which select
+  # inputs 37-40), not from the MV outputs directly. No DA needed.
+  - {from: atem1.aux20, to: atem2.in5, evidence: planned}
+  - {from: atem1.aux21, to: atem2.in6, evidence: planned}
+  - {from: atem1.aux22, to: atem2.in7, evidence: planned}
+  - {from: atem1.aux23, to: atem2.in8, evidence: planned}
+
+  # REBUILD: returns land on the Technoprops cart's uncabled inputs 30-40,
+  # so the cart standard (5OC/7OC, LUT and Decimator loops) is left intact.
+  - {from: atem1.aux1, to: cart.vh.in30, evidence: planned}
+  - {from: atem1.aux2, to: cart.vh.in31, evidence: planned}
+  - {from: atem1.aux3, to: cart.vh.in32, evidence: planned}
+  - {from: atem1.aux4, to: cart.vh.in33, evidence: planned}
+  - {from: atem1.aux5, to: cart.vh.in34, evidence: planned}
+  - {from: atem1.aux6, to: cart.vh.in35, evidence: planned}
+  - {from: atem1.aux7, to: cart.vh.in36, evidence: planned}
+  - {from: atem1.aux8, to: cart.vh.in37, evidence: planned}
+  - {from: atem2.aux1, to: cart.vh.in38, evidence: planned}
+  - {from: atem2.aux2, to: cart.vh.in39, evidence: planned}
+  - {from: atem2.aux3, to: cart.vh.in40, evidence: planned}
+
+  # Recording
+  - {from: atem1.aux24, to: hd1.in1, evidence: diagram}
+  - {from: atem2.aux24, to: hd2.in1, evidence: diagram}
+
+pinned:
+  atem1.aux20: atem1.mv1
+  atem1.aux21: atem1.mv2
+  atem1.aux22: atem1.mv3
+  atem1.aux23: atem1.mv4
+
+destinations:
+  hd1.in1: {label: HyperDeck 1 record, kind: recorder, protect: while_recording}
+  hd2.in1: {label: HyperDeck 2 record, kind: recorder, protect: while_recording}
+
+# House state. Placeholder values until Capture Rig Default exists.
+default:
+  standard: 2160p23.98
+  names:
+    atem1.aux24: HD1 Record
+    atem2.aux24: HD2 Record
+  decks:
+    hd1: {video_input: SDI, timecode_input: external}
+    hd2: {video_input: SDI, timecode_input: external}
