@@ -1,0 +1,139 @@
+import AppKit
+import Observation
+
+/// App side of CompanionRouting project loading (board #21, Phase 1). See CompanionRouting.swift.
+@MainActor @Observable
+final class CompanionProjects {
+    enum Phase: Equatable {
+        case idle
+        case loading(String)
+        case done(String)
+        case failed(String)
+    }
+
+    private(set) var projects: [CRProject] = []
+    private(set) var listError: String?
+    private(set) var listing = false
+    private(set) var phase: Phase = .idle
+    /// Bumped when the link changes, so the sheet re-reads it.
+    private(set) var linkToken = 0
+
+    @ObservationIgnored private let isLiveCheck: () -> Bool
+    @ObservationIgnored private let showID: () -> String?
+    @ObservationIgnored private let links: CRLinkStore
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(isLive: @escaping () -> Bool, showID: @escaping () -> String?,
+         links: CRLinkStore = CRLinkStore(url: SurfaceController.supportDir.appendingPathComponent("companion-links.json")),
+         defaults: UserDefaults = .standard) {
+        self.isLiveCheck = isLive
+        self.showID = showID
+        self.links = links
+        self.defaults = defaults
+    }
+
+    var endpoints: CREndpoints { CREndpoints.from(defaults) }
+    var isLive: Bool { isLiveCheck() }
+
+    /// The Stream Deck v2 project that's open (or was last), else "default".
+    var show: String {
+        if let id = showID(), !id.isEmpty { return id }
+        if let id = defaults.string(forKey: "nexus.surface.project"), !id.isEmpty { return id }
+        return "default"
+    }
+
+    var linked: CRLinkStore.Link? {
+        _ = linkToken
+        return links.link(for: show)
+    }
+
+    var busy: Bool { if case .loading = phase { true } else { false } }
+
+    func setAddresses(companionRouting: String, companion: String) {
+        defaults.set(companionRouting.trimmingCharacters(in: .whitespaces), forKey: "nexus.companionRouting.url")
+        defaults.set(companion.trimmingCharacters(in: .whitespaces), forKey: "nexus.companion.address")
+        refresh()
+    }
+
+    func refresh() {
+        listing = true
+        let client = CRClient(endpoints: endpoints)
+        Task {
+            do {
+                let list = try await client.listProjects()
+                projects = list
+                listError = list.isEmpty ? "CompanionRouting has no saved projects." : nil
+            } catch {
+                projects = []
+                listError = "\(error)"
+            }
+            listing = false
+        }
+    }
+
+    /// Records that this show uses the project's file. Nexus keeps the path, never a copy.
+    func link(_ project: CRProject) {
+        do {
+            try links.setLink(.init(path: project.path, name: project.name,
+                                    linkedAt: ISO8601DateFormatter().string(from: Date())), for: show)
+            linkToken &+= 1
+            NexusLog.shared.info("CompanionRouting: show \(show) linked to \(project.path)")
+        } catch {
+            phase = .failed("Couldn't save the link: \(error.localizedDescription)")
+        }
+    }
+
+    func unlink() {
+        try? links.setLink(nil, for: show)
+        linkToken &+= 1
+    }
+
+    /// Default path: CompanionRouting opens the project on its Layout page for review.
+    func openInCompanionRouting(_ project: CRProject) {
+        link(project)
+        let url = endpoints.openInBrowserURL(path: project.path)
+        NexusLog.shared.info("CompanionRouting: opening \(url.absoluteString)")
+        if NSWorkspace.shared.open(url) {
+            phase = .done("Opened \(project.name) in CompanionRouting. Check the Layout page there, then press Send everything.")
+        } else {
+            phase = .failed("Couldn't open \(url.absoluteString) in the browser.")
+        }
+    }
+
+    /// Last-minute path: straight to Companion, no review. Refused while Show Is Live.
+    func loadAsIs(_ project: CRProject) {
+        guard !busy else { return }
+        guard !isLive else {
+            phase = .failed(CRError.showLive.description)
+            return
+        }
+        link(project)
+        let client = CRClient(endpoints: endpoints)
+        let companion = endpoints.companion
+        phase = .loading("Loading \(project.name) into Companion…")
+        NexusLog.shared.info("CompanionRouting: load as is \(project.path) -> Companion \(companion)")
+        let path = project.path
+        let name = project.name
+        Task {
+            do {
+                let result = try await client.loadAsIs(
+                    path: path,
+                    isLive: { await MainActor.run { [weak self] in self?.isLive ?? true } })
+                var text = "\(result.name) is loaded in Companion"
+                text += result.companionVersion.map { " \($0)" } ?? ""
+                text += " at \(companion)."
+                if let page = result.firstPage { text += " Its pages start at \(page)." }
+                if let backup = result.backup {
+                    text += " Companion's previous setup was saved as \"\(backup)\"; Put back what was there in CompanionRouting undoes the load."
+                }
+                phase = .done(text)
+                NexusLog.shared.info("CompanionRouting: loaded \(path), backup \(result.backup ?? "none")")
+            } catch {
+                phase = .failed("\(name) wasn't loaded. \(error)")
+                NexusLog.shared.warn("CompanionRouting: load failed for \(path): \(error)")
+            }
+        }
+    }
+
+    func clearPhase() { if !busy { phase = .idle } }
+}

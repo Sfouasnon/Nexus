@@ -74,6 +74,9 @@ final class Workspace {
     /// The Video Standard sheet (toolbar button or Nexus menu).
     var standardSheet = false
     var standardSwitcher: VideoStandardSwitcher?
+    /// The CompanionRouting Projects sheet (toolbar button or Nexus menu).
+    var projectsSheet = false
+    var companionProjects: CompanionProjects?
     var refreshToken = 0
     let customizations: CustomizationStore
     let salvos: SalvoStore
@@ -279,6 +282,18 @@ struct NexusSurface: View {
                 .help("Set one video standard on every ATEM and HyperDeck")
                 .accessibilityIdentifier("video-standard-button")
                 .disabled(workspace.standardSwitcher == nil)
+                Button {
+                    workspace.projectsSheet = true
+                } label: {
+                    Label("Projects", systemImage: "square.grid.3x2")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 4)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .help("Load a CompanionRouting project into Companion")
+                .accessibilityIdentifier("projects-button")
+                .disabled(workspace.companionProjects == nil)
                 Menu {
                     ForEach(HardwareKind.allCases, id: \.self) { kind in
                         Button { workspace.addHardware(kind) } label: {
@@ -382,6 +397,14 @@ struct NexusSurface: View {
                 .interactiveDismissDisabled(switcher.phase != .idle && switcher.phase != .finished)
             }
         }
+        .sheet(isPresented: $workspace.projectsSheet) {
+            if let model = workspace.companionProjects {
+                CompanionProjectsSheet(model: model, refreshToken: workspace.refreshToken) {
+                    workspace.projectsSheet = false
+                }
+                .interactiveDismissDisabled(model.busy)
+            }
+        }
         .confirmationDialog("Remove \(workspace.selectedHardwareName)?",
                             isPresented: $showingRemoveConfirmation,
                             titleVisibility: .visible) {
@@ -464,6 +487,13 @@ final class NexusApp: NSObject, NSApplicationDelegate {
             workspace: workspace,
             isLive: { [weak self] in self?.surface.isLive ?? false },
             projectID: { [weak self] in self?.surface.projectID })
+        // Load is refused while live. The saved flag counts too: Show Is Live stays on
+        // across a relaunch even before Stream Deck v2 is started again.
+        workspace.companionProjects = CompanionProjects(
+            isLive: { [weak self] in
+                (self?.surface.isLive ?? false) || UserDefaults.standard.bool(forKey: "nexus.surface.showLive")
+            },
+            showID: { [weak self] in self?.surface.projectID })
         surface.onStatusChange = { [weak self] in
             guard let self else { return }
             self.rebuildSurfaceMenu()
@@ -487,12 +517,15 @@ final class NexusApp: NSObject, NSApplicationDelegate {
                 workspace.selection = "hyperdeck:\(deck.id)"
             } else { workspace.selection = requested }
         }
+        if args.contains("--preview-projects") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in workspace.projectsSheet = true }
+        }
         if args.contains("--preview-standard") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in workspace.standardSheet = true }
         }
         if let i = args.firstIndex(of: "--capture-ui"), args.indices.contains(i + 1) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
-                // With --preview-standard, capture the Video Standard sheet instead of the window.
+                // With --preview-standard or --preview-projects, capture the Video Standard sheet instead of the window.
                 let view = window.attachedSheet?.contentView ?? window.contentView!
                 view.layoutSubtreeIfNeeded()
                 if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -521,6 +554,9 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         let standard = NSMenuItem(title: "Video Standard…", action: #selector(showVideoStandard), keyEquivalent: "")
         standard.target = self
         app.submenu?.addItem(standard)
+        let projects = NSMenuItem(title: "CompanionRouting Projects…", action: #selector(showProjects), keyEquivalent: "")
+        projects.target = self
+        app.submenu?.addItem(projects)
         app.submenu?.addItem(.separator())
         app.submenu?.addItem(withTitle: "Quit Nexus", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenuItem(); main.addItem(edit); edit.submenu = NSMenu(title: "Edit")
@@ -613,6 +649,7 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func showVideoStandard() { workspace.standardSheet = true }
+    @objc private func showProjects() { workspace.projectsSheet = true }
     @objc private func stopSurface() { surface.stop() }
     @objc private func toggleShowLive() { surface.setLive(!surface.isLive) }
     @objc private func showRouteLog() {
