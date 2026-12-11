@@ -31,6 +31,14 @@ struct GoldenScenarios {
             ("state-errors.txt", { o in
                 try loader.project(json: loader.loadJSON("fixtures/state-errors.json")).stateReport().forEach(o.line)
             }),
+            ("state-captured.txt", { o in
+                try loader.project("hercules-rebuild", captured: loader.loadJSON("fixtures/snapshot-hercules.json"))
+                    .stateReport().forEach(o.line)
+            }),
+            ("drift-hercules-rebuild.txt", { o in
+                try loader.project("hercules-rebuild")
+                    .driftLines(snapshot: loader.loadJSON("fixtures/snapshot-hercules.json")).forEach(o.line)
+            }),
         ]
     }
 

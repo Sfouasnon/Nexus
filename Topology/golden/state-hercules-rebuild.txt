@@ -81,6 +81,7 @@ names:
   atem1.aux4  Cart Return 4 (showtype)
   atem1.aux24  HD1 Record (default)
   atem2.aux24  HD2 Record (default)
+crosspoints:
 multiviews:
   atem1.mv1 layout 15 (showtype): 1 AA Cam, 2 AB Cam, 3 AC Cam, 4 AD Cam, 5 BA Cam, 6 BB Cam, 7 BC Cam, 8 BD Cam, 9 CA Cam, 10 CB Cam, 11 CC Cam, 12 CD Cam, 13 DA Cam, 14 DB Cam, 15 DC Cam, 16 DD Cam
   atem1.mv2 layout 15 (showtype): 1 EA Cam, 2 EB Cam, 3 EC Cam, 4 ED Cam, 5 FA Cam, 6 FB Cam, 7 FC Cam, 8 FD Cam, 9 GA Cam, 10 GB Cam, 11 GC Cam, 12 GD Cam, 13 HA Cam, 14 HB Cam, 15 HC Cam, 16 HD Cam

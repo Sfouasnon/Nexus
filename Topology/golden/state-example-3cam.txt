@@ -60,6 +60,7 @@ names:
   cart.vh.out38  Send 4 - Clean B (destination)
   cart.vh.out39  Send 5 - Dirty A (destination)
   cart.vh.out40  Send 6 - Dirty B (destination)
+crosspoints:
 multiviews:
 routes:
 decks:

@@ -74,6 +74,9 @@ final class Workspace {
     /// The Video Standard sheet (toolbar button or Nexus menu).
     var standardSheet = false
     var standardSwitcher: VideoStandardSwitcher?
+    /// The Rig State sheet (Nexus menu): live rig against a project's target state.
+    var rigSheet = false
+    var rigState: RigStateModel?
     var refreshToken = 0
     let customizations: CustomizationStore
     let salvos: SalvoStore
@@ -374,6 +377,11 @@ struct NexusSurface: View {
                 }.frame(minWidth: 720, minHeight: 550).preferredColorScheme(.dark)
             }
         }
+        .sheet(isPresented: $workspace.rigSheet) {
+            if let model = workspace.rigState {
+                RigStateSheet(model: model) { workspace.rigSheet = false }
+            }
+        }
         .sheet(isPresented: $workspace.standardSheet) {
             if let switcher = workspace.standardSwitcher {
                 VideoStandardSheet(switcher: switcher, refreshToken: workspace.refreshToken) {
@@ -464,6 +472,7 @@ final class NexusApp: NSObject, NSApplicationDelegate {
             workspace: workspace,
             isLive: { [weak self] in self?.surface.isLive ?? false },
             projectID: { [weak self] in self?.surface.projectID })
+        workspace.rigState = RigStateModel(workspace: workspace)
         surface.onStatusChange = { [weak self] in
             guard let self else { return }
             self.rebuildSurfaceMenu()
@@ -489,6 +498,22 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         }
         if args.contains("--preview-standard") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in workspace.standardSheet = true }
+        }
+        // --rig-report <project> <file>: read the rig (nothing is sent), write the drift report
+        // and the snapshot to <file>, and quit. For tests against --demo and mocks.
+        if let i = args.firstIndex(of: "--rig-report"), args.indices.contains(i + 2) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
+                if let model = workspace.rigState {
+                    model.project = args[i + 1]
+                    model.read()
+                    let text = model.reportText + (model.message.map { "\n" + $0 + "\n" } ?? "")
+                    try? Data(text.utf8).write(to: URL(fileURLWithPath: args[i + 2]))
+                }
+                exit(0)
+            }
+        }
+        if args.contains("--preview-rig") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in workspace.rigSheet = true }
         }
         if let i = args.firstIndex(of: "--capture-ui"), args.indices.contains(i + 1) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
@@ -521,6 +546,9 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         let standard = NSMenuItem(title: "Video Standard…", action: #selector(showVideoStandard), keyEquivalent: "")
         standard.target = self
         app.submenu?.addItem(standard)
+        let rig = NSMenuItem(title: "Rig State…", action: #selector(showRigState), keyEquivalent: "")
+        rig.target = self
+        app.submenu?.addItem(rig)
         app.submenu?.addItem(.separator())
         app.submenu?.addItem(withTitle: "Quit Nexus", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenuItem(); main.addItem(edit); edit.submenu = NSMenu(title: "Edit")
@@ -613,6 +641,7 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func showVideoStandard() { workspace.standardSheet = true }
+    @objc private func showRigState() { workspace.rigSheet = true }
     @objc private func stopSurface() { surface.stop() }
     @objc private func toggleShowLive() { surface.setLive(!surface.isLive) }
     @objc private func showRouteLog() {
