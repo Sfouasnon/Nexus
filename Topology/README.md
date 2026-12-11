@@ -11,8 +11,18 @@ A project-agnostic description of a video plant, plus a resolver that turns
 | Equipment library | `library/equipment.yaml` | you buy a new kind of device |
 | Workstation standard | `workstations/smartcart-40.yaml` | the cart build changes |
 | Workstation variant | `workstations/smartcart-40.<cart>.yaml` | one cart differs (ports 25-40) |
+| Rig | `rigs/<rig>.yaml` | the stage is re-cabled (carts, ATEMs, decks it keeps), or its house `default:` changes |
+| Show type | `showtypes/<type>.yaml` | what a kind of show (volumetric, ...) sets on the rig changes |
 | Project / deployment | `projects/<show>.yaml` | every show |
 | Live state | not a file -- Nexus device readback | every second |
+
+A project may name a `rig:` and a `showtype:`. The rig's workstations, devices, wires,
+destinations and pins load before the project's own. The **target state** -- what a
+reset to the project sets: video standard, port names, multiviews, routes, deck
+settings -- is the rig's `default:`, then the show type's `state:`, then the project's
+`state:`, merged key by key. Videohub port names nobody sets are derived from the
+cabling (source names, workstation labels, destination labels). ATEM input names are
+never set: they stay generic on the switcher. `python3 topo.py state <project>` prints it.
 
 A project names the workstations it uses (`cart: {use: smartcart-40.dtsv2}`),
 adds its own devices and cables, binds slots (cam.A, insert ext_lut_a) to real
@@ -48,6 +58,10 @@ python3 topo.py demo
 
 ```
 python3 topo.py loadtest projects/hercules-rebuild.yaml
+```
+
+```
+python3 topo.py state projects/hercules-rebuild.yaml
 ```
 
 After changing any YAML or `topo.py`, regenerate the JSON mirror (what Nexus loads)

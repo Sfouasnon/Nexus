@@ -1,0 +1,74 @@
+{
+  "showtype": "volumetric",
+  "label": "Volumetric capture (camera array)",
+  "state": {
+    "standard": "2160p23.98",
+    "names": {
+      "atem1.aux1": "Cart Return 1",
+      "atem1.aux2": "Cart Return 2",
+      "atem1.aux3": "Cart Return 3",
+      "atem1.aux4": "Cart Return 4"
+    },
+    "multiviews": {
+      "atem1.mv1": {
+        "layout": 15,
+        "windows": [
+          "kx01",
+          "kx02",
+          "kx03",
+          "kx04",
+          "kx05",
+          "kx06",
+          "kx07",
+          "kx08",
+          "kx09",
+          "kx10",
+          "kx11",
+          "kx12",
+          "kx13",
+          "kx14",
+          "kx15",
+          "kx16"
+        ]
+      },
+      "atem1.mv2": {
+        "layout": 15,
+        "windows": [
+          "kx17",
+          "kx18",
+          "kx19",
+          "kx20",
+          "kx21",
+          "kx22",
+          "kx23",
+          "kx24",
+          "kx25",
+          "kx26",
+          "kx27",
+          "kx28",
+          "kx29",
+          "kx30",
+          "kx31",
+          "kx32"
+        ]
+      },
+      "atem1.mv3": {
+        "layout": 15,
+        "windows": [
+          "kx33",
+          "kx34",
+          "kx35",
+          "kx36"
+        ]
+      }
+    },
+    "routes": {
+      "cart.vh.out1": "atem1.program",
+      "cart.vh.out2": "atem1.mv1",
+      "cart.vh.out3": "atem1.mv2",
+      "cart.vh.out4": "atem1.mv3",
+      "hd1.in1": "atem1.clean1",
+      "hd2.in1": "atem2.program"
+    }
+  }
+}

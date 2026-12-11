@@ -26,6 +26,11 @@ struct GoldenScenarios {
             ("demo.txt", { o in try demo(o) }),
             ("refusals.txt", { o in try refusals(o) }),
             ("internal.txt", { o in try internalSources(o) }),
+            ("state-hercules-rebuild.txt", { o in try loader.project("hercules-rebuild").stateReport().forEach(o.line) }),
+            ("state-example-3cam.txt", { o in try loader.project("example-3cam").stateReport().forEach(o.line) }),
+            ("state-errors.txt", { o in
+                try loader.project(json: loader.loadJSON("fixtures/state-errors.json")).stateReport().forEach(o.line)
+            }),
         ]
     }
 
