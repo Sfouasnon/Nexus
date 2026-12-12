@@ -39,7 +39,7 @@ final class VideoStandardSwitcher {
             let online = atem.bridge.isOnline(0)
             let current = atem.bridge.videoModeName(0)
             out.append(StandardDevice(
-                id: "atem:\(atem.id)", kind: .atem, name: atem.name, online: online,
+                id: "atem:\(atem.id)", kind: .atem, name: atem.displayName, online: online,
                 current: current.isEmpty ? nil : current,
                 supported: atem.bridge.supportedVideoModeNames(0)))
         }

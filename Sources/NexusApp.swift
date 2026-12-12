@@ -20,15 +20,24 @@ enum HardwareKind: String, CaseIterable {
 @MainActor @Observable
 final class ATEMSession: Identifiable {
     let id: String
-    var name: String { didSet { defaults.set(name, forKey: "name") } }
+    // A demo run never saves the name: demo and real tabs share the same preferences.
+    var name: String { didSet { if !demo { defaults.set(name, forKey: "name") } } }
     var page = "switcher"
     let bridge: NexusBridge
     private let defaults: UserDefaults
+    private let demo: Bool
+    let defaultName: String
+    /// The name shown on tabs and lists: the default when the field was cleared.
+    var displayName: String {
+        name.trimmingCharacters(in: .whitespaces).isEmpty ? defaultName : name
+    }
 
     init(id: String, number: Int, demo: Bool) {
         self.id = id
+        self.demo = demo
+        defaultName = "ATEM \(number)"
         defaults = UserDefaults(suiteName: "com.local.nexus-control.atem.\(id)")!
-        name = defaults.string(forKey: "name") ?? "ATEM \(number)"
+        name = defaults.string(forKey: "name") ?? defaultName
         bridge = NexusBridge(demo: demo, identifier: id)
         bridge.featureHandler = { [weak self] feature, _ in self?.page = feature }
     }
@@ -39,16 +48,23 @@ final class ATEMSession: Identifiable {
 @MainActor @Observable
 final class RouterSession: Identifiable {
     let id: String
-    var name: String { didSet { defaults.set(name, forKey: "name") } }
+    var name: String { didSet { if !demo { defaults.set(name, forKey: "name") } } }
     let store: RouterStore
     let bridge: ControlBridge
     private let defaults: UserDefaults
+    private let demo: Bool
+    let defaultName: String
+    var displayName: String {
+        name.trimmingCharacters(in: .whitespaces).isEmpty ? defaultName : name
+    }
 
     init(id: String, number: Int, demo: Bool, customizations: CustomizationStore, salvos: SalvoStore) {
         self.id = id
         let defaults = UserDefaults(suiteName: "com.local.nexus-control.router.\(id)")!
         self.defaults = defaults
-        name = defaults.string(forKey: "name") ?? "Videohub \(number)"
+        self.demo = demo
+        defaultName = "Videohub \(number)"
+        name = defaults.string(forKey: "name") ?? defaultName
         // First use waits for an explicit Connect; persisted reconnect preferences are honored.
         defaults.register(defaults: ["videohub.reconnectAutomatically": false, "control.port": 5399 + number])
         // `videohub.port` (default 9990) lets a test point a tab at a mock router on another
@@ -132,9 +148,9 @@ final class Workspace {
 
     var selectedHardwareName: String {
         if let id = selection.removingPrefix("atem:"),
-           let device = atems.first(where: { $0.id == id }) { return device.name }
+           let device = atems.first(where: { $0.id == id }) { return device.displayName }
         if let id = selection.removingPrefix("videohub:"),
-           let device = routers.first(where: { $0.id == id }) { return device.name }
+           let device = routers.first(where: { $0.id == id }) { return device.displayName }
         if let id = selection.removingPrefix("hyperdeck:"),
            let device = hyperdecks.first(where: { $0.id == id }) { return device.name }
         return "Hardware"
@@ -260,11 +276,11 @@ struct NexusSurface: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(workspace.atems) { atem in
-                            hardwareTab(atem.name, id: "atem:\(atem.id)", icon: HardwareKind.atem.icon,
+                            hardwareTab(atem.displayName, id: "atem:\(atem.id)", icon: HardwareKind.atem.icon,
                                 status: atem.status)
                         }
                         ForEach(workspace.routers) { router in
-                            hardwareTab(router.name, id: "videohub:\(router.id)", icon: HardwareKind.videohub.icon,
+                            hardwareTab(router.displayName, id: "videohub:\(router.id)", icon: HardwareKind.videohub.icon,
                                 status: workspace.demo ? "Demo" : router.store.connectionState.label)
                         }
                         ForEach(workspace.hyperdecks) { deck in
@@ -387,7 +403,7 @@ struct NexusSurface: View {
         .sheet(isPresented: $workspace.settings) {
             if let router = selectedRouter {
                 VStack {
-                    HStack { Text("\(router.name) Settings").font(.headline); Spacer(); Button("Done") { workspace.settings = false } }.padding()
+                    HStack { Text("\(router.displayName) Settings").font(.headline); Spacer(); Button("Done") { workspace.settings = false } }.padding()
                     SettingsView(store: router.store, bridge: router.bridge)
                 }.frame(minWidth: 720, minHeight: 550).preferredColorScheme(.dark)
             }
@@ -517,8 +533,18 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         if let i = args.firstIndex(of: "--surface-v2"), args.indices.contains(i + 1) {
             startSurface(args[i + 1])
         }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // Test runs (--rig-report, --capture-ui) must never take keyboard focus: keystrokes meant
+        // for another app would land in a tab's name field. --rig-report needs no window at all.
+        let testRun = args.contains("--rig-report") || args.contains("--capture-ui")
+        if !testRun {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else if !args.contains("--rig-report") {
+            window.orderFrontRegardless()
+        }
+        // Nothing is focused at launch, so typing never renames a device by accident.
+        window.makeFirstResponder(nil)
+        DispatchQueue.main.async { [self] in window.makeFirstResponder(nil) }
         if let i = args.firstIndex(of: "--preview-tab"), args.indices.contains(i + 1) {
             let requested = args[i + 1]
             if requested == "primary" { workspace.selection = "videohub:primary" }

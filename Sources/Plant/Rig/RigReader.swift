@@ -51,9 +51,9 @@ struct RigReader {
                                 address: { $0.host })
         for dev in all {
             if let m = atems[dev.id] ?? nil {
-                record(dev, atem(dev, m.0), how: "ATEM tab \"\(m.0.name)\" \(m.1)", kind: "ATEM")
+                record(dev, atem(dev, m.0), how: "ATEM tab \"\(m.0.displayName)\" \(m.1)", kind: "ATEM")
             } else if let m = routers[dev.id] ?? nil {
-                record(dev, router(dev, m.0), how: "Videohub tab \"\(m.0.name)\" \(m.1)", kind: "Videohub")
+                record(dev, router(dev, m.0), how: "Videohub tab \"\(m.0.displayName)\" \(m.1)", kind: "Videohub")
             } else if let m = decks[dev.id] ?? nil {
                 record(dev, deck(dev, m.0), how: "HyperDeck tab \"\(m.0.name)\" \(m.1)", kind: "HyperDeck")
             } else if atems[dev.id] != nil {
