@@ -91,11 +91,13 @@ struct TopologyLoader {
     }
 
     /// Loads `projects/<name>.json` and validates it. `cameraCount` overrides `cameras.count`.
-    func project(_ name: String, cameraCount: Int? = nil) throws -> Topology {
-        try project(json: loadJSON("projects/\(name).json"), cameraCount: cameraCount)
+    func project(_ name: String, cameraCount: Int? = nil, captured: JSONValue? = nil) throws -> Topology {
+        try project(json: loadJSON("projects/\(name).json"), cameraCount: cameraCount, captured: captured)
     }
 
-    func project(json proj: JSONValue, cameraCount: Int? = nil) throws -> Topology {
+    /// `captured` is a rig-snapshot/1 document to use as the captured default; nil reads
+    /// rigs/<rig>.captured.json when it exists (what Capture Rig Default writes).
+    func project(json proj: JSONValue, cameraCount: Int? = nil, captured: JSONValue? = nil) throws -> Topology {
         let lib = try library()
         var topo = Topology(project: proj["project"]?.pythonString ?? "")
         topo.label = proj["label"]?.pythonString ?? ""
@@ -252,7 +254,23 @@ struct TopologyLoader {
             }
         }
         topo.validate()
-        topo.loadState([("default", rig["default"]), ("showtype", showtype["state"]), ("project", proj["state"])])
+        var snapshot = captured
+        if snapshot == nil, let r = topo.rig {
+            let rel = "rigs/\(r).captured.json"
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent(rel).path) {
+                snapshot = try loadJSON(rel)
+            }
+        }
+        var capturedBlock: JSONValue? = nil
+        if let snapshot {
+            let (block, mixed) = TopoTargetState.snapshotBlock(snapshot)
+            capturedBlock = block
+            if !mixed.isEmpty {
+                topo.warn("captured: devices report different standards (\(mixed.joined(separator: ", "))); no captured standard")
+            }
+        }
+        topo.loadState([("captured", capturedBlock), ("default", rig["default"]), ("showtype", showtype["state"]),
+                        ("project", proj["state"])])
         return topo
     }
 

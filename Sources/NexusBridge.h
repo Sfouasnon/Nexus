@@ -19,6 +19,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)videoModeName:(NSUInteger)session;
 /// Every standard the connected switcher accepts, named the same way. Empty while offline.
 - (NSArray<NSString *> *)supportedVideoModeNames:(NSUInteger)session;
+/// Long names of the switcher's labelled endpoints by SDK id (inputs, auxes 8001+,
+/// multiviews 9001+), from the latest published state. Empty while offline. Read only.
+- (NSDictionary<NSNumber *, NSString *> *)endpointNames:(NSUInteger)session;
+/// Each multiview from the latest published state, as
+/// @{@"index": 0-based, @"layout": raw ATEMMultiviewLayout mask, @"windows": @{0-based window: source ID}}.
+/// Empty while offline. Read only.
+- (NSArray<NSDictionary<NSString *, id> *> *)multiviewStates:(NSUInteger)session;
 /// Opens ATEM CNTRL's "Apply setup file" flow (atem-setup/1, see ATEM CNTRL docs/SETUP_FILE.md)
 /// on this tab's switcher.
 - (void)presentApplySetupPanel:(NSUInteger)session;

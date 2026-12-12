@@ -9,6 +9,7 @@ device commands against a simulated live state.
     python3 topo.py demo
     python3 topo.py loadtest projects/hercules-rebuild.yaml
     python3 topo.py state projects/hercules-rebuild.yaml
+    python3 topo.py drift projects/hercules-rebuild.yaml snapshot.json
     python3 topo.py tojson      # YAML -> json/ for the Swift loader
     python3 topo.py golden      # reference outputs -> golden/ for Swift tests
 """
@@ -100,7 +101,7 @@ class Topology:
     def error(self, msg): self.issues.append(("ERROR", msg))
 
 
-def load_project(path: Path, camera_count: int | None = None) -> Topology:
+def load_project(path: Path, camera_count: int | None = None, captured: Path | None = None) -> Topology:
     lib = load_yaml(ROOT / "library" / "equipment.yaml")["models"]
     proj = load_yaml(path)
     topo = Topology(project=proj["project"])
@@ -201,8 +202,18 @@ def load_project(path: Path, camera_count: int | None = None) -> Topology:
         if ws_ref.get("check"):
             topo.warn(f"workstation {alias}: {ws_ref['check']}")
     validate(topo)
-    load_state(topo, [("default", rig.get("default")), ("showtype", showtype.get("state")),
-                      ("project", proj.get("state"))])
+    # What Capture Rig Default read from the live rig (a rig-snapshot/1 file), if any.
+    # `captured` overrides the rig's own rigs/<rig>.captured.yaml (tests use it).
+    if captured is None and proj.get("rig") and (ROOT / "rigs" / f"{proj['rig']}.captured.yaml").exists():
+        captured = ROOT / "rigs" / f"{proj['rig']}.captured.yaml"
+    captured_block = None
+    if captured is not None:
+        captured_block = snapshot_state(load_yaml(captured))
+        if "standard" not in captured_block and captured_block.get("_standards"):
+            topo.warn(f"captured: devices report different standards "
+                      f"({', '.join(captured_block['_standards'])}); no captured standard")
+    load_state(topo, [("captured", captured_block), ("default", rig.get("default")),
+                      ("showtype", showtype.get("state")), ("project", proj.get("state"))])
     return topo
 
 
@@ -540,6 +551,7 @@ PORT_KIND_ORDER = {"in": 0, "out": 1, "aux": 2, "mv": 3, "int": 4}
 class TargetState:
     standard: tuple | None = None                                  # (value, layer)
     names: dict[str, tuple] = field(default_factory=dict)          # port -> (text, layer)
+    crosspoints: dict[str, tuple] = field(default_factory=dict)    # aux / router out -> (port it selects, layer)
     routes: dict[str, tuple] = field(default_factory=dict)         # destination -> (source, layer)
     multiviews: dict[str, dict] = field(default_factory=dict)      # mv -> {layout: (v, layer), windows: {n: (src, layer)}}
     decks: dict[str, dict] = field(default_factory=dict)           # device -> {setting: (value, layer)}
@@ -554,6 +566,8 @@ def merge_state(layers) -> TargetState:
             t.standard = (str(block["standard"]), layer)
         for port, text in (block.get("names") or {}).items():
             t.names[port] = (str(text), layer)
+        for res, port in (block.get("crosspoints") or {}).items():
+            t.crosspoints[res] = (str(port), layer)
         for dest, src in (block.get("routes") or {}).items():
             t.routes[dest] = (str(src), layer)
         for mv, spec in (block.get("multiviews") or {}).items():
@@ -570,6 +584,48 @@ def merge_state(layers) -> TargetState:
             for k, v in (settings or {}).items():
                 cur[k] = (str(v), layer)
     return t
+
+
+def snapshot_state(snap: dict) -> dict:
+    """A rig-snapshot/1 document as a state block: every online device's readings merged.
+
+    The standard is kept only when every online device reports the same one."""
+    block = {"names": {}, "crosspoints": {}, "multiviews": {}, "decks": {}}
+    standards = []
+    for dev_id, d in (snap.get("devices") or {}).items():
+        if not d.get("online"):
+            continue
+        if d.get("standard"):
+            standards.append(str(d["standard"]))
+        block["names"].update(d.get("names") or {})
+        block["crosspoints"].update(d.get("crosspoints") or {})
+        block["multiviews"].update(d.get("multiviews") or {})
+        if d.get("settings"):
+            block["decks"][dev_id] = d["settings"]
+    if standards and all(x == standards[0] for x in standards):
+        block["standard"] = standards[0]
+    elif standards:
+        block["_standards"] = list(dict.fromkeys(standards))
+    return block
+
+
+def _selectable(topo: Topology, port: str, dev: Device) -> bool:
+    """True if `port` is something `dev` itself can select: one of its inputs or internal
+    sources, or (on an ATEM) a raw Switcher SDK id written sdk:<n>."""
+    if port.startswith("sdk:"):
+        return dev.spec.get("driver") == "atem" and port[4:].isdigit()
+    info = port_info(topo, port)
+    return info is not None and info[0].id == dev.id and info[1] in ("in", "int")
+
+
+def _entry(topo: Topology, port: str, dev: Device) -> str | None:
+    """The port of `dev` through which `port` arrives: itself if it is one of dev's inputs or
+    internal sources, else the end of the cable from it into dev."""
+    info = port_info(topo, port)
+    if info and info[0].id == dev.id and info[1] in ("in", "int"):
+        return port
+    return next((w.dst for w in topo.wires
+                 if w.src == port and w.dst.rsplit(".", 1)[0] == dev.id), None)
 
 
 def _feeds_switcher(topo: Topology, source: str, dev: Device) -> bool:
@@ -614,10 +670,17 @@ def load_state(topo: Topology, layers):
             if not 1 <= n <= count:
                 topo.error(f"state ({layer}): {mv}: no window {n} (1-{count})")
             elif src not in topo.sources:
-                topo.error(f"state ({layer}): {mv} window {n}: unknown source {src}")
+                if not _selectable(topo, src, dev):
+                    topo.error(f"state ({layer}): {mv} window {n}: unknown source {src}")
             elif not _feeds_switcher(topo, src, dev):
                 topo.error(f"state ({layer}): {mv} window {n}: {topo.sources[src]['name']} "
                            f"is not an input of {dev.label}")
+    for res, (port, layer) in t.crosspoints.items():
+        info = port_info(topo, res)
+        if info is None or not (info[1] == "aux" or (info[1] == "out" and info[0].spec.get("behaviour") == "matrix")):
+            topo.error(f"state ({layer}): crosspoints: {res} is not a Videohub output or an ATEM aux")
+        elif not _selectable(topo, port, info[0]):
+            topo.error(f"state ({layer}): crosspoints: {res} can't select {port}")
     st = State()
     for dest, (src, layer) in t.routes.items():
         plan = resolve(topo, st, src, dest)
@@ -704,13 +767,135 @@ def target_names(topo: Topology):
                 ordered.append(p)
         ordered.sort(key=lambda p: (PORT_KIND_ORDER[port_info(topo, p)[1]], port_info(topo, p)[2]))
         for p in ordered:
-            if p in t.names:
+            # Names a layer sets win; cabling-derived names beat what was captured live.
+            if p in t.names and t.names[p][1] != "captured":
                 out.append((p, t.names[p]))
                 continue
             d = _derived_name(topo, p)
             if d:
                 out.append((p, d))
+            elif p in t.names:
+                out.append((p, t.names[p]))
     return out
+
+
+def plan_crosspoints(topo: Topology, source: str, plan: Plan) -> list[tuple[str, str]]:
+    """Each selector a route plan uses (ATEM aux, router output) and the port it selects."""
+    cur, out = topo.sources[source]["port"], []
+    for res in plan.resources:
+        dev, kind, _ = port_info(topo, res)
+        if kind == "aux" or dev.spec.get("behaviour") == "matrix":
+            entry = _entry(topo, cur, dev)
+            if entry:
+                out.append((res, entry))
+        cur = res
+    return out
+
+
+def expectations(topo: Topology) -> dict[str, tuple]:
+    """Everything a reset to this project sets, one key per readable value:
+    '<device> standard', '<port> name', '<selector> source', '<mv> layout',
+    '<mv> window <n>', '<deck> <setting>' -> (value, layer). Routes and pins beat
+    plain crosspoints; later keys overwrite earlier ones in place."""
+    t = topo.target
+    exp: dict[str, tuple] = {}
+    if t.standard:
+        for dev in topo.devices.values():
+            if dev.spec.get("driver") in ("atem", "hyperdeck"):
+                exp[f"{dev.id} standard"] = t.standard
+    for port, value in target_names(topo):
+        exp[f"{port} name"] = value
+    for res, value in t.crosspoints.items():
+        exp[f"{res} source"] = value
+    for res, src in topo.pinned.items():
+        info = port_info(topo, res)
+        entry = _entry(topo, topo.sources[src]["port"], info[0]) if info and src in topo.sources else None
+        if entry:
+            exp[f"{res} source"] = (entry, "pinned")
+    for dest, (src, layer) in t.routes.items():
+        if dest in t.plans:
+            for res, entry in plan_crosspoints(topo, src, t.plans[dest]):
+                exp[f"{res} source"] = (entry, layer)
+    for mv, spec in t.multiviews.items():
+        info = port_info(topo, mv)
+        if info is None or info[1] != "mv":
+            continue
+        if spec["layout"] is not None:
+            exp[f"{mv} layout"] = (str(spec["layout"][0]), spec["layout"][1])
+        for n, (v, layer) in sorted(spec["windows"].items()):
+            port = _entry(topo, topo.sources[v]["port"], info[0]) if v in topo.sources else v
+            if port:
+                exp[f"{mv} window {n}"] = (port, layer)
+    for dev_id, settings in t.decks.items():
+        for k, value in settings.items():
+            exp[f"{dev_id} {k}"] = value
+    return exp
+
+
+def matches(want: str, live: str) -> bool:
+    """Equal, except that each {date} in `want` stands for any 8 digits (YYYYMMDD)."""
+    parts = want.split("{date}")
+    i = 0
+    for n, part in enumerate(parts):
+        if n:
+            if not (len(live) >= i + 8 and live[i:i + 8].isdigit() and live[i:i + 8].isascii()):
+                return False
+            i += 8
+        if live[i:i + len(part)] != part:
+            return False
+        i += len(part)
+    return i == len(live)
+
+
+def _live(topo: Topology, d: dict, subject: str, what: str):
+    if what == "standard":
+        return d.get("standard")
+    if what == "name":
+        return (d.get("names") or {}).get(subject)
+    if what == "source":
+        return (d.get("crosspoints") or {}).get(subject)
+    if what == "layout":
+        v = ((d.get("multiviews") or {}).get(subject) or {}).get("layout")
+        return None if v is None else str(v)
+    if what.startswith("window "):
+        return (((d.get("multiviews") or {}).get(subject) or {}).get("windows") or {}).get(what[7:])
+    return (d.get("settings") or {}).get(what)
+
+
+def drift_lines(topo: Topology, snap: dict) -> list[str]:
+    """Live (a rig-snapshot/1 document) against what a reset to this project would set."""
+    devices = snap.get("devices") or {}
+    lines, skipped = [], set()
+    same = differ = unchecked = 0
+    for key, (want, layer) in expectations(topo).items():
+        subject, what = key.split(" ", 1)
+        dev_id = subject if subject in topo.devices else port_info(topo, subject)[0].id
+        d = devices.get(dev_id)
+        if not d or not d.get("online"):
+            if dev_id not in skipped:
+                skipped.add(dev_id)
+                lines.append(f"  {dev_id}: {'offline' if d else 'not in the snapshot'}, not checked")
+            unchecked += 1
+            continue
+        live = _live(topo, d, subject, what)
+        if live is None:
+            lines.append(f"  {key}: not reported -> {want} ({layer})")
+            differ += 1
+        elif not matches(want, str(live)):
+            lines.append(f"  {key}: {live} -> {want} ({layer})")
+            differ += 1
+        else:
+            same += 1
+    head = (f"{topo.project} vs snapshot {snap.get('taken', '?')}: "
+            f"{same} match, {differ} differ, {unchecked} not checked")
+    return [head] + lines
+
+
+def run_drift():
+    """The fixture snapshot against hercules-rebuild."""
+    snap = load_yaml(ROOT / "fixtures/snapshot-hercules.yaml")
+    for line in drift_lines(load_project(ROOT / "projects/hercules-rebuild.yaml"), snap):
+        print(line)
 
 
 def run_state_errors():
@@ -727,6 +912,9 @@ def print_state(topo: Topology):
     print("names:")
     for port, (text, origin) in target_names(topo):
         print(f"  {port}  {text} ({origin})")
+    print("crosspoints:")
+    for res, (port, layer) in t.crosspoints.items():
+        print(f"  {res} <- {port} ({layer})")
     print("multiviews:")
     for mv, spec in t.multiviews.items():
         layout = f" layout {spec['layout'][0]} ({spec['layout'][1]})" if spec["layout"] else ""
@@ -956,6 +1144,9 @@ def write_golden(out_dir: Path):
         "state-hercules-rebuild.txt": lambda: print_state(load_project(ROOT / "projects/hercules-rebuild.yaml")),
         "state-example-3cam.txt": lambda: print_state(load_project(ROOT / "projects/example-3cam.yaml")),
         "state-errors.txt": run_state_errors,
+        "state-captured.txt": lambda: print_state(load_project(ROOT / "projects/hercules-rebuild.yaml",
+                                                               captured=ROOT / "fixtures/snapshot-hercules.yaml")),
+        "drift-hercules-rebuild.txt": run_drift,
     }
     for name, fn in jobs.items():
         buf = io.StringIO()
@@ -974,6 +1165,10 @@ def main():
     sub.add_parser("demo")
     sp = sub.add_parser("state", help="what a reset to this project sets on the rig")
     sp.add_argument("project")
+    sp.add_argument("--captured", help="a rig-snapshot/1 file to use as the captured default")
+    dp = sub.add_parser("drift", help="a rig-snapshot/1 file against what a reset would set")
+    dp.add_argument("project")
+    dp.add_argument("snapshot")
     lt = sub.add_parser("loadtest")
     lt.add_argument("project")
     sub.add_parser("tojson", help="mirror YAML as JSON into json/")
@@ -985,8 +1180,13 @@ def main():
     if args.cmd == "golden":
         write_golden(ROOT / "golden")
         return
+    if args.cmd == "drift":
+        for line in drift_lines(load_project(Path(args.project).resolve()), load_yaml(Path(args.snapshot))):
+            print(line)
+        return
     if args.cmd == "state":
-        topo = load_project(Path(args.project).resolve())
+        topo = load_project(Path(args.project).resolve(),
+                            captured=Path(args.captured).resolve() if args.captured else None)
         print_state(topo)
         sys.exit(1 if any(l == "ERROR" for l, _ in topo.issues) else 0)
     if args.cmd == "loadtest":

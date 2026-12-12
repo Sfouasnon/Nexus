@@ -149,7 +149,7 @@ final class SurfaceController {
             // Address matches first, so a positional pick can't take a tab another device names.
             for d in devs {
                 guard let h = d.host, !h.isEmpty,
-                      let t = tabs.first(where: { address($0) == h && !used.contains(ObjectIdentifier($0)) }) else { continue }
+                      let t = tabs.first(where: { RigReader.sameAddress(address($0), h) && !used.contains(ObjectIdentifier($0)) }) else { continue }
                 used.insert(ObjectIdentifier(t))
                 chosen[d.id] = (t, "by address \(h)")
             }

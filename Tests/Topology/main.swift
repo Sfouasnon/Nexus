@@ -32,6 +32,19 @@ do {
 } catch {
     check(false, "JSON parse: \(error)")
 }
+// JSONWrite: writing a file topo.py mirrored gives back the same bytes (json.dumps indent=2).
+do {
+    let url = topoDir.appendingPathComponent("json/fixtures/snapshot-hercules.json")
+    let bytes = try Data(contentsOf: url)
+    let v = try OrderedJSON.parse(bytes)
+    check(Data((v.serialized() + "\n").utf8) == bytes, "JSON writer matches topo.py's json.dumps")
+    check(try OrderedJSON.parse(Data(JSONValue.string("a\"b\\c\n\u{1}é").serialized().utf8)) == .string("a\"b\\c\n\u{1}é"),
+          "JSON writer escapes")
+} catch {
+    check(false, "JSON writer: \(error)")
+}
+check(Topology.matches("HD1_{date}_", "HD1_20261211_") && !Topology.matches("HD1_{date}_", "HD1_2026121_")
+      && !Topology.matches("HD1_{date}_", "HD1_20261211_x"), "{date} matching")
 check(Topology.splitPort("cart.vh.in7").map { "\($0.device)|\($0.kind.rawValue)|\($0.number)" } == "cart.vh|in|7",
       "splitPort namespaced")
 check(Topology.splitPort("atem1.aux24").map { "\($0.device)|\($0.kind.rawValue)|\($0.number)" } == "atem1|aux|24",

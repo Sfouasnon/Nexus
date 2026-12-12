@@ -24,6 +24,16 @@ settings -- is the rig's `default:`, then the show type's `state:`, then the pro
 cabling (source names, workstation labels, destination labels). ATEM input names are
 never set: they stay generic on the switcher. `python3 topo.py state <project>` prints it.
 
+Under all of that sits the **captured** layer: `rigs/<rig>.captured.yaml`, a
+`rig-snapshot/1` document that Nexus writes from the live rig (Nexus menu > Rig State >
+Capture as Rig Default). A snapshot lists, per device, what was read: `standard`,
+`names`, `crosspoints` (aux or router output -> the 1-based port it selects, or
+`sdk:<id>` for an ATEM source with no port), `multiviews` and deck `settings`. Names
+derived from the cabling beat captured ones; routes and pins beat captured crosspoints.
+`python3 topo.py drift <project> <snapshot>` compares a snapshot with the target; the
+Rig State window shows the same comparison live. Saved snapshots go to
+`~/Library/Application Support/Nexus/snapshots/`, never into git.
+
 A project names the workstations it uses (`cart: {use: smartcart-40.dtsv2}`),
 adds its own devices and cables, binds slots (cam.A, insert ext_lut_a) to real
 things, and declares operator views. The engine and Stream Deck plugin never

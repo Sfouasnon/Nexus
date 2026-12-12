@@ -32,6 +32,7 @@ struct TopoMultiviewTarget: Equatable {
 struct TopoTargetState: Equatable {
     var standard: TopoLayered<String>?
     var names = OrderedMap<TopoLayered<String>>()             // port -> text
+    var crosspoints = OrderedMap<TopoLayered<String>>()       // aux / router out -> port it selects
     var routes = OrderedMap<TopoLayered<String>>()            // destination -> source id
     var multiviews = OrderedMap<TopoMultiviewTarget>()        // "atem1.mv1" -> layout + windows
     var decks = OrderedMap<OrderedMap<TopoLayered<String>>>() // device -> setting -> value
@@ -47,6 +48,9 @@ struct TopoTargetState: Equatable {
             }
             for (port, text) in obj["names"]?.object ?? OrderedMap() {
                 t.names[port] = TopoLayered(value: text.pythonString, layer: layer)
+            }
+            for (res, port) in obj["crosspoints"]?.object ?? OrderedMap() {
+                t.crosspoints[res] = TopoLayered(value: port.pythonString, layer: layer)
             }
             for (dest, src) in obj["routes"]?.object ?? OrderedMap() {
                 t.routes[dest] = TopoLayered(value: src.pythonString, layer: layer)
@@ -74,6 +78,39 @@ struct TopoTargetState: Equatable {
     }
 }
 
+extension TopoTargetState {
+    /// A rig-snapshot/1 document as a state block: every online device's readings merged.
+    /// The standard is kept only when every online device reports the same one; otherwise
+    /// `mixedStandards` lists them (in first-seen order).
+    static func snapshotBlock(_ snap: JSONValue) -> (block: JSONValue, mixedStandards: [String]) {
+        var names = OrderedMap<JSONValue>(), crosspoints = OrderedMap<JSONValue>()
+        var multiviews = OrderedMap<JSONValue>(), decks = OrderedMap<JSONValue>()
+        var standards: [String] = []
+        for (devID, d) in snap["devices"]?.object ?? OrderedMap() {
+            guard d["online"]?.truthy == true else { continue }
+            if let s = d["standard"], s.truthy { standards.append(s.pythonString) }
+            names = names.merging(d["names"]?.object ?? OrderedMap())
+            crosspoints = crosspoints.merging(d["crosspoints"]?.object ?? OrderedMap())
+            multiviews = multiviews.merging(d["multiviews"]?.object ?? OrderedMap())
+            if let settings = d["settings"], settings.truthy { decks[devID] = settings }
+        }
+        var block = OrderedMap<JSONValue>()
+        block["names"] = .object(names)
+        block["crosspoints"] = .object(crosspoints)
+        block["multiviews"] = .object(multiviews)
+        block["decks"] = .object(decks)
+        var mixed: [String] = []
+        if let first = standards.first {
+            if standards.allSatisfy({ $0 == first }) {
+                block["standard"] = .string(first)
+            } else {
+                for s in standards where !mixed.contains(s) { mixed.append(s) }
+            }
+        }
+        return (.object(block), mixed)
+    }
+}
+
 extension Topology {
     static let multiviewLayouts = ["programTop", "programBottom", "programLeft", "programRight"]
     /// HyperDeck `configuration:` values a reset may set (verify on hardware). nil = any text;
@@ -89,6 +126,32 @@ extension Topology {
 
     static func isKnownStandard(_ s: String) -> Bool {
         standardPattern.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    /// The device part of a port id: everything before the last ".", like rsplit(".", 1)[0].
+    static func devicePart(_ port: String) -> String {
+        guard let dot = port.lastIndex(of: ".") else { return port }
+        return String(port[..<dot])
+    }
+
+    /// True if `port` is something `dev` itself can select: one of its inputs or internal
+    /// sources, or (on an ATEM) a raw Switcher SDK id written sdk:<n>.
+    func selectable(_ port: String, by dev: TopoDevice) -> Bool {
+        if port.hasPrefix("sdk:") {
+            let digits = port.dropFirst(4)
+            return dev.spec.driver == "atem" && !digits.isEmpty && digits.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+        guard let p = portInfo(port) else { return false }
+        return p.device.id == dev.id && (p.kind == .input || p.kind == .internalSource)
+    }
+
+    /// The port of `dev` through which `port` arrives: itself if it is one of dev's inputs
+    /// or internal sources, else the end of the cable from it into dev.
+    func entry(_ port: String, into dev: TopoDevice) -> String? {
+        if let p = portInfo(port), p.device.id == dev.id, p.kind == .input || p.kind == .internalSource {
+            return port
+        }
+        return wires.first { $0.src == port && Self.devicePart($0.dst) == dev.id }?.dst
     }
 
     /// True if `source` can be picked on `dev`: cabled into one of its inputs, or its own.
@@ -140,11 +203,23 @@ extension Topology {
                 if w.window < 1 || w.window > count {
                     error("state (\(w.layer)): \(mv): no window \(w.window) (1-\(count))")
                 } else if sources[w.source] == nil {
-                    error("state (\(w.layer)): \(mv) window \(w.window): unknown source \(w.source)")
+                    if !selectable(w.source, by: dev) {
+                        error("state (\(w.layer)): \(mv) window \(w.window): unknown source \(w.source)")
+                    }
                 } else if !feedsSwitcher(w.source, dev) {
                     error("state (\(w.layer)): \(mv) window \(w.window): \(sources[w.source]!.name) "
                           + "is not an input of \(dev.label)")
                 }
+            }
+        }
+        for (res, x) in t.crosspoints {
+            let info = portInfo(res)
+            guard let info, info.kind == .aux || (info.kind == .output && info.device.spec.behaviour == "matrix") else {
+                error("state (\(x.layer)): crosspoints: \(res) is not a Videohub output or an ATEM aux")
+                continue
+            }
+            if !selectable(x.value, by: info.device) {
+                error("state (\(x.layer)): crosspoints: \(res) can't select \(x.value)")
             }
         }
         var st = PlantSnapshot()
@@ -259,10 +334,13 @@ extension Topology {
                 return (kindOrder[pa.kind]!, pa.number) < (kindOrder[pb.kind]!, pb.number)
             }
             for p in ordered {
-                if let n = target.names[p] {
+                // Names a layer sets win; cabling-derived names beat what was captured live.
+                if let n = target.names[p], n.layer != "captured" {
                     out.append((p, n.value, n.layer))
                 } else if let d = derivedName(p, fedBy: fed) {
                     out.append((p, d.text, d.origin))
+                } else if let n = target.names[p] {
+                    out.append((p, n.value, n.layer))
                 }
             }
         }
@@ -275,6 +353,8 @@ extension Topology {
         if let s = target.standard { lines.append("standard: \(s.value) (\(s.layer))") }
         lines.append("names:")
         for n in targetNames() { lines.append("  \(n.port)  \(n.text) (\(n.origin))") }
+        lines.append("crosspoints:")
+        for (res, x) in target.crosspoints { lines.append("  \(res) <- \(x.value) (\(x.layer))") }
         lines.append("multiviews:")
         for (mv, spec) in target.multiviews {
             let layout = spec.layout.map { " layout \($0.value.pythonString) (\($0.layer))" } ?? ""
@@ -298,5 +378,132 @@ extension Topology {
         }
         for i in issues { lines.append("  [\(i.level.rawValue)] \(i.message)") }
         return lines
+    }
+}
+
+// MARK: - Expectations and drift (topo.py expectations / drift_lines)
+
+extension Topology {
+    /// Each selector a route plan uses (ATEM aux, router output) and the port it selects.
+    func planCrosspoints(source: String, plan: RoutePlan) -> [(resource: String, port: String)] {
+        guard var cur = sources[source]?.port else { return [] }
+        var out: [(resource: String, port: String)] = []
+        for res in plan.resources {
+            guard let p = portInfo(res) else { continue }
+            if p.kind == .aux || p.device.spec.behaviour == "matrix", let e = entry(cur, into: p.device) {
+                out.append((res, e))
+            }
+            cur = res
+        }
+        return out
+    }
+
+    /// Everything a reset to this project sets, one key per readable value:
+    /// "<device> standard", "<port> name", "<selector> source", "<mv> layout",
+    /// "<mv> window <n>", "<deck> <setting>". Routes and pins beat plain crosspoints;
+    /// later keys overwrite earlier ones in place.
+    func expectations() -> OrderedMap<TopoLayered<String>> {
+        let t = target
+        var exp = OrderedMap<TopoLayered<String>>()
+        if let s = t.standard {
+            for dev in devices.values where dev.spec.driver == "atem" || dev.spec.driver == "hyperdeck" {
+                exp["\(dev.id) standard"] = s
+            }
+        }
+        for n in targetNames() { exp["\(n.port) name"] = TopoLayered(value: n.text, layer: n.origin) }
+        for (res, x) in t.crosspoints { exp["\(res) source"] = x }
+        for (res, src) in pinned {
+            guard let p = portInfo(res), let port = sources[src]?.port, let e = entry(port, into: p.device) else { continue }
+            exp["\(res) source"] = TopoLayered(value: e, layer: "pinned")
+        }
+        for (dest, r) in t.routes {
+            guard let plan = t.plans[dest] else { continue }
+            for x in planCrosspoints(source: r.value, plan: plan) {
+                exp["\(x.resource) source"] = TopoLayered(value: x.port, layer: r.layer)
+            }
+        }
+        for (mv, spec) in t.multiviews {
+            guard let p = portInfo(mv), p.kind == .multiview else { continue }
+            if let l = spec.layout { exp["\(mv) layout"] = TopoLayered(value: l.value.pythonString, layer: l.layer) }
+            for w in spec.windows.sorted(by: { $0.window < $1.window }) {
+                let port: String?
+                if let src = sources[w.source] { port = entry(src.port, into: p.device) } else { port = w.source }
+                if let port { exp["\(mv) window \(w.window)"] = TopoLayered(value: port, layer: w.layer) }
+            }
+        }
+        for (dev, settings) in t.decks {
+            for (k, v) in settings { exp["\(dev) \(k)"] = v }
+        }
+        return exp
+    }
+
+    /// Equal, except that each {date} in `want` stands for any 8 digits (YYYYMMDD).
+    static func matches(_ want: String, _ live: String) -> Bool {
+        let parts = want.components(separatedBy: "{date}")
+        let l = Array(live.unicodeScalars)
+        var i = 0
+        for (n, part) in parts.enumerated() {
+            if n > 0 {
+                guard l.count >= i + 8, l[i..<(i + 8)].allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }) else { return false }
+                i += 8
+            }
+            let p = Array(part.unicodeScalars)
+            guard l.count >= i + p.count, Array(l[i..<(i + p.count)]) == p else { return false }
+            i += p.count
+        }
+        return i == l.count
+    }
+
+    private static func live(_ d: JSONValue, subject: String, what: String) -> String? {
+        func text(_ v: JSONValue?) -> String? {
+            guard let v, !v.isNull else { return nil }
+            return v.pythonString
+        }
+        switch what {
+        case "standard": return text(d["standard"])
+        case "name": return text(d["names"]?[subject])
+        case "source": return text(d["crosspoints"]?[subject])
+        case "layout": return text(d["multiviews"]?[subject]?["layout"])
+        default:
+            if what.hasPrefix("window ") {
+                return text(d["multiviews"]?[subject]?["windows"]?[String(what.dropFirst(7))])
+            }
+            return text(d["settings"]?[what])
+        }
+    }
+
+    /// Live (a rig-snapshot/1 document) against what a reset to this project would set.
+    func driftLines(snapshot snap: JSONValue) -> [String] {
+        let devs = snap["devices"]?.object ?? OrderedMap()
+        var lines: [String] = []
+        var skipped = Set<String>()
+        var same = 0, differ = 0, unchecked = 0
+        for (key, want) in expectations() {
+            guard let space = key.firstIndex(of: " ") else { continue }
+            let subject = String(key[..<space]), what = String(key[key.index(after: space)...])
+            let devID = devices[subject] != nil ? subject : (portInfo(subject)?.device.id ?? Self.devicePart(subject))
+            let d = devs[devID]
+            guard let d, d["online"]?.truthy == true else {
+                if skipped.insert(devID).inserted {
+                    lines.append("  \(devID): \(d == nil ? "not in the snapshot" : "offline"), not checked")
+                }
+                unchecked += 1
+                continue
+            }
+            if let live = Self.live(d, subject: subject, what: what) {
+                if Self.matches(want.value, live) {
+                    same += 1
+                } else {
+                    lines.append("  \(key): \(live) -> \(want.value) (\(want.layer))")
+                    differ += 1
+                }
+            } else {
+                lines.append("  \(key): not reported -> \(want.value) (\(want.layer))")
+                differ += 1
+            }
+        }
+        let head = "\(project) vs snapshot \(snap["taken"]?.pythonString ?? "?"): "
+            + "\(same) match, \(differ) differ, \(unchecked) not checked"
+        return [head] + lines
     }
 }

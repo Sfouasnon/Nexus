@@ -88,6 +88,25 @@
 - (void)setAux:(NSUInteger)aux source:(int64_t)source session:(NSUInteger)session {
     [self.controllers[session] setAuxOutput:aux source:source];
 }
+- (NSDictionary<NSNumber *, NSString *> *)endpointNames:(NSUInteger)session {
+    ATEMState *state = self.controllers[session].latestState;
+    if (!(state.isDemo || state.isConnected)) return @{};
+    NSMutableDictionary<NSNumber *, NSString *> *names = [NSMutableDictionary dictionary];
+    for (ATEMLabelTargetState *target in state.labelTargets)
+        if (target.longName.length) names[@(target.inputID)] = target.longName;
+    return names;
+}
+- (NSArray<NSDictionary<NSString *, id> *> *)multiviewStates:(NSUInteger)session {
+    ATEMState *state = self.controllers[session].latestState;
+    if (!(state.isDemo || state.isConnected)) return @[];
+    NSMutableArray *out = [NSMutableArray array];
+    for (ATEMMultiviewState *mv in state.multiviews) {
+        NSMutableDictionary<NSNumber *, NSNumber *> *windows = [NSMutableDictionary dictionary];
+        for (ATEMMultiviewWindowState *w in mv.windows) windows[@(w.index)] = @(w.sourceID);
+        [out addObject:@{@"index": @(mv.index), @"layout": @(mv.layout), @"windows": windows}];
+    }
+    return out;
+}
 - (void)presentApplySetupPanel:(NSUInteger)session {
     ControlSurfaceWindowController *console = (ControlSurfaceWindowController *)self.panels[@"switcher"];
     [console selectSessionIndex:session];
