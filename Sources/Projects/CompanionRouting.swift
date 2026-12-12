@@ -1,0 +1,287 @@
+import Foundation
+
+// CompanionRouting (Diego's tool) project loading, Phase 1 (Nexus Space board #21).
+//
+// Nexus LINKS to CompanionRouting's project files (<name>.project.json in
+// ~/CompanionRouting Projects) and keeps no copy. CompanionRouting lists them for us
+// (GET /api/projects), so the folder can move.
+//
+// Two ways to load a project:
+// - "Open in CompanionRouting" (the default): open http://<cr>/?open=<path> in the browser;
+//   the tech checks the Layout page there and presses Send everything.
+// - "Load as is": POST /api/nexus/load; CompanionRouting opens the project and does Send
+//   everything with no review, saving a Companion backup first. Refused while the show is
+//   live, here and by CompanionRouting (409).
+//
+// Contract: CompanionRouting main 953a7a7 (PR #206), board #21 msg 124; samples in
+// Nexus-Space showfile/samples/companionrouting/.
+//
+// Phase 1 renames no hardware: nothing here talks to a router, ATEM or HyperDeck.
+//
+// This file has no AppKit/SwiftUI so the tests can compile it on its own.
+
+/// One project as CompanionRouting lists it.
+struct CRProject: Equatable, Identifiable, Sendable {
+    var name: String
+    /// The .project.json path on the Mac running CompanionRouting. This is what Nexus links to.
+    var path: String
+    var modified: String?
+    /// `readable: false` in CR's list: the file can't be opened.
+    var readable = true
+    /// Recorded steps since the starting config (each one an undo step).
+    var steps: Int?
+    /// The id of the build already open in CompanionRouting, if any.
+    var openAs: String?
+    var id: String { path }
+
+    /// Reads GET /api/projects: `{projects: [{path, file, name, named, readable, steps,
+    /// updatedAt (ms), bytes, openAs}], dir}`. Also takes a bare array, a bare path string per
+    /// entry, and `file`/`title` when `path`/`name` are missing.
+    static func parseList(_ data: Data) throws -> [CRProject] {
+        let object = try JSONSerialization.jsonObject(with: data)
+        let entries: [Any]
+        if let array = object as? [Any] {
+            entries = array
+        } else if let dict = object as? [String: Any],
+                  let array = (dict["projects"] ?? dict["items"] ?? dict["data"]) as? [Any] {
+            entries = array
+        } else {
+            throw CRError.badResponse("GET /api/projects: expected a list of projects")
+        }
+        var out: [CRProject] = []
+        for entry in entries {
+            if let path = entry as? String, !path.isEmpty {
+                out.append(CRProject(name: displayName(path: path), path: path))
+                continue
+            }
+            guard let dict = entry as? [String: Any] else { continue }
+            let path = ["path", "filePath", "fullPath", "file", "filename"]
+                .lazy.compactMap { dict[$0] as? String }.first { !$0.isEmpty }
+            guard let path else { continue }
+            let name = ["name", "title"].lazy.compactMap { dict[$0] as? String }.first { !$0.isEmpty }
+                ?? displayName(path: path)
+            var modified: String?
+            for key in ["modified", "modifiedAt", "updatedAt", "savedAt", "mtime"] {
+                if let s = dict[key] as? String { modified = s; break }
+                if let n = dict[key] as? Double {
+                    // Seconds or milliseconds since 1970.
+                    let seconds = n > 1e11 ? n / 1000 : n
+                    let f = DateFormatter()
+                    f.locale = Locale(identifier: "en_US_POSIX")
+                    f.dateFormat = "yyyy-MM-dd HH:mm"
+                    modified = f.string(from: Date(timeIntervalSince1970: seconds))
+                    break
+                }
+            }
+            var project = CRProject(name: name, path: path, modified: modified)
+            project.readable = dict["readable"] as? Bool ?? true
+            project.steps = dict["steps"] as? Int
+            project.openAs = dict["openAs"] as? String
+            out.append(project)
+        }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    static func displayName(path: String) -> String {
+        var name = (path as NSString).lastPathComponent
+        for suffix in [".project.json", ".json"] where name.hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count))
+            break
+        }
+        return name
+    }
+}
+
+enum CRError: Error, Equatable, CustomStringConvertible {
+    case unreachable(String)
+    case showLive
+    case refused(Int, String)
+    /// 409 with a step other than "live": the build's recorded steps no longer replay on this rig.
+    case doesNotReplay(String)
+    /// 502: Companion said no or didn't answer. `step` is connect, version, backup, upload,
+    /// import or decks; up to and including backup, nothing was sent.
+    case companion(step: String, message: String)
+    case badResponse(String)
+
+    var description: String {
+        switch self {
+        case .unreachable(let why): "CompanionRouting isn't answering (\(why)). Is it running?"
+        case .showLive: "Show Is Live is on, so nothing was sent to Companion. Turn it off first."
+        case .refused(let status, let body): "CompanionRouting refused (HTTP \(status))\(body.isEmpty ? "" : ": \(body)")"
+        case .doesNotReplay(let why): "This project's recorded steps no longer replay on this rig: \(why). Open it in CompanionRouting to fix it."
+        case .companion(let step, let message):
+            ["connect", "version", "backup"].contains(step)
+                ? "Companion didn't take it at the \(step) step, and nothing was sent: \(message)"
+                : "Companion stopped at the \(step) step, part way through: \(message). Use Put back what was there in CompanionRouting to undo."
+        case .badResponse(let why): why
+        }
+    }
+}
+
+/// Where CompanionRouting and Companion are. Both run on the stage Mac with Nexus (#10),
+/// so the defaults are loopback; `nexus.companionRouting.url` and `nexus.companion.address`
+/// override them.
+struct CREndpoints: Equatable, Sendable {
+    var base: URL
+    /// Companion's address as CompanionRouting needs it, host:port. CR keeps this per
+    /// computer, not per project, so Nexus passes it with each load.
+    var companion: String
+
+    static let defaultBase = URL(string: "http://127.0.0.1:8080")!
+    static let defaultCompanion = "127.0.0.1:8000"
+
+    static func from(_ defaults: UserDefaults) -> CREndpoints {
+        var base = defaultBase
+        if let s = defaults.string(forKey: "nexus.companionRouting.url")?.trimmingCharacters(in: .whitespaces),
+           !s.isEmpty, let url = URL(string: s.contains("://") ? s : "http://\(s)"), url.host != nil {
+            base = url
+        }
+        let c = defaults.string(forKey: "nexus.companion.address")?.trimmingCharacters(in: .whitespaces) ?? ""
+        return CREndpoints(base: base, companion: c.isEmpty ? defaultCompanion : c)
+    }
+
+    var projectsURL: URL { base.appendingPathComponent("api/projects") }
+
+    /// "Open in CompanionRouting": CR opens the project on its Layout page.
+    func openInBrowserURL(path: String) -> URL {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.path = "/"
+        c.queryItems = [URLQueryItem(name: "open", value: path)]
+        // URLComponents leaves "+" alone in a query; a server reading form encoding would see a space.
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return c.url!
+    }
+
+    var companionHost: String { String(companion.split(separator: ":").first ?? "127.0.0.1") }
+    var companionPort: Int {
+        companion.split(separator: ":").dropFirst().first.flatMap { Int($0) } ?? 8000
+    }
+}
+
+/// HTTP to CompanionRouting. The transport is injectable for tests.
+struct CRClient: Sendable {
+    typealias Transport = @Sendable (URLRequest) async throws -> (status: Int, body: Data)
+
+    var endpoints: CREndpoints
+    var transport: Transport
+
+    init(endpoints: CREndpoints, transport: @escaping Transport = CRClient.urlSession) {
+        self.endpoints = endpoints
+        self.transport = transport
+    }
+
+    static let urlSession: Transport = { request in
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+
+    func listProjects() async throws -> [CRProject] {
+        var request = URLRequest(url: endpoints.projectsURL, timeoutInterval: 5)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (status, body) = try await send(request)
+        guard (200..<300).contains(status) else { throw CRError.refused(status, Self.text(body)) }
+        return try CRProject.parseList(body)
+    }
+
+    /// What CompanionRouting answers when a load went in (200).
+    struct LoadResult: Equatable, Sendable {
+        var name: String
+        var companionVersion: String?
+        /// The file name of Companion's setup saved before the load.
+        var backup: String?
+        var firstPage: Int?
+        /// The build's Layout address on CR's Mac, e.g. /#/build/<id>/layout.
+        var open: String?
+    }
+
+    /// "Load as is": POST /api/nexus/load {path, host, port}. CompanionRouting opens the
+    /// project and does Send everything to Companion, saving a backup of Companion first.
+    ///
+    /// `isLive` is asked first, so nothing is sent while Show Is Live is on here; CR
+    /// checks again and answers 409 while live.
+    func loadAsIs(path: String, isLive: @Sendable () async -> Bool) async throws -> LoadResult {
+        guard await !isLive() else { throw CRError.showLive }
+        // A full rebuild of Companion can take a while.
+        let reply = try await post("api/nexus/load",
+                                   ["path": path,
+                                    "host": endpoints.companionHost,
+                                    "port": endpoints.companionPort],
+                                   timeout: 180)
+        let dict = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] ?? [:]
+        guard dict["ok"] as? Bool == true else {
+            throw CRError.badResponse("CompanionRouting answered 200 without ok: \(Self.text(reply))")
+        }
+        return LoadResult(name: dict["name"] as? String ?? CRProject.displayName(path: path),
+                          companionVersion: dict["version"] as? String,
+                          backup: dict["backup"] as? String,
+                          firstPage: dict["page"] as? Int,
+                          open: dict["open"] as? String)
+    }
+
+    private func post(_ path: String, _ body: [String: Any], timeout: TimeInterval) async throws -> Data {
+        var request = URLRequest(url: endpoints.base.appendingPathComponent(path), timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let (status, reply) = try await send(request)
+        let dict = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] ?? [:]
+        let step = dict["step"] as? String ?? ""
+        if status == 409 {
+            if step == "live" || dict["live"] as? Bool == true || step.isEmpty { throw CRError.showLive }
+            throw CRError.doesNotReplay(Self.text(reply))
+        }
+        if status == 502 { throw CRError.companion(step: step.isEmpty ? "?" : step, message: Self.text(reply)) }
+        guard (200..<300).contains(status) else { throw CRError.refused(status, Self.text(reply)) }
+        return reply
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Int, Data) {
+        do {
+            let r = try await transport(request)
+            return (r.status, r.body)
+        } catch let error as CRError {
+            throw error
+        } catch {
+            throw CRError.unreachable((error as NSError).localizedDescription)
+        }
+    }
+
+    /// A short human-readable form of a reply: its `error`/`message` field, else the text.
+    static func text(_ data: Data) -> String {
+        if let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            for key in ["error", "message"] { if let s = dict[key] as? String { return s } }
+        }
+        let s = String(decoding: data.prefix(300), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s
+    }
+}
+
+/// Which CompanionRouting project each Nexus show uses. A show is the Stream Deck v2
+/// project (Topology/projects/<id>.yaml) when one is open, else "default".
+/// Stored as a small JSON file: show -> link. Holds the path only, never a copy.
+struct CRLinkStore {
+    struct Link: Codable, Equatable {
+        var path: String
+        var name: String
+        var linkedAt: String
+    }
+
+    let url: URL
+
+    func all() -> [String: Link] {
+        guard let data = try? Data(contentsOf: url),
+              let links = try? JSONDecoder().decode([String: Link].self, from: data) else { return [:] }
+        return links
+    }
+
+    func link(for show: String) -> Link? { all()[show] }
+
+    func setLink(_ link: Link?, for show: String) throws {
+        var links = all()
+        links[show] = link
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(links).write(to: url, options: .atomic)
+    }
+}
