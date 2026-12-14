@@ -566,6 +566,82 @@ struct RigMap {
         }
     }
 
+    // MARK: - Cables Nexus can guess
+
+    /// Ports that drive a cable on the rig's own devices: ATEM auxes and multiviews,
+    /// router outputs.
+    var cableSources: [String] {
+        snapshotDevices.keys.flatMap { devID -> [String] in
+            switch driver(devID) {
+            case "atem": return ports(devID, .aux) + ports(devID, .multiview)
+            case "videohub": return ports(devID, .output)
+            default: return []
+            }
+        }
+    }
+
+    /// Ports that receive a cable on the rig's own devices: ATEM and router inputs, a
+    /// deck's record input.
+    var cableDestinations: [String] {
+        snapshotDevices.keys.flatMap { devID -> [String] in
+            switch driver(devID) {
+            case "atem", "videohub": return ports(devID, .input)
+            case "hyperdeck": return ["\(devID).in1"]
+            default: return []
+            }
+        }
+    }
+
+    struct Suggestion: Identifiable {
+        var id: String { src + ">" + dst }
+        var src: String
+        var dst: String
+        var srcLabel: String
+        var dstLabel: String
+        /// Why Nexus thinks this cable exists, in words.
+        var why: String
+    }
+
+    /// Cables the names imply but the rig file doesn't have: an input named after an
+    /// output ("ATEM 1 Aux 1", "Atem1 aux2"), both ends with the same name ("Cart Return 1"),
+    /// or an aux named for a deck ("HD1 Record"). Only one guess per port, and none for a
+    /// port already cabled. These are guesses until someone adds them and traces them.
+    var suggestedCables: [Suggestion] {
+        var usedSrc = Set(topo.wires.map(\.src)), usedDst = Set(topo.wires.map(\.dst))
+        let sources = cableSources.filter { !usedSrc.contains($0) }
+        var out: [Suggestion] = []
+        for dst in cableDestinations where !usedDst.contains(dst) {
+            let dstDev = Self.deviceID(dst)
+            var match: (String, String)?
+            if driver(dstDev) == "hyperdeck" {
+                let n = Self.normalized(dstDev)
+                let dev = Self.normalized(topo.devices[dstDev]?.label ?? dstDev)
+                for src in sources where Self.deviceID(src) != dstDev {
+                    guard case .named(let m) = liveName(src) else { continue }
+                    let nm = Self.normalized(m)
+                    if (nm.hasPrefix(n) && nm.contains("rec")) || (!dev.isEmpty && nm.contains(dev)) {
+                        match = (src, "\(label(src)) is called “\(m)”"); break
+                    }
+                }
+            } else if case .named(let name) = liveName(dst) {
+                let nn = Self.normalized(name)
+                for src in sources where Self.deviceID(src) != dstDev {
+                    if Self.normalized(label(src)) == nn {
+                        match = (src, "\(label(dst)) is called “\(name)”"); break
+                    }
+                    if case .named(let m) = liveName(src), Self.normalized(m) == nn {
+                        match = (src, "both ends are called “\(name)”"); break
+                    }
+                }
+            }
+            guard let (src, why) = match, !usedSrc.contains(src) else { continue }
+            usedSrc.insert(src)
+            usedDst.insert(dst)
+            out.append(Suggestion(src: src, dst: dst, srcLabel: label(src), dstLabel: label(dst), why: why))
+        }
+        return out
+    }
+
     /// The cable list as text, for --rig-report and tests.
     var cableReport: [String] {
         cables.flatMap { g -> [String] in

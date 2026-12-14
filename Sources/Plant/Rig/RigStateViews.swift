@@ -48,6 +48,9 @@ struct RigCablesView: View {
     @State private var onlyIssues = false
     /// Groups opened or closed by hand; small groups start open, big ones closed.
     @State private var toggled: Set<String> = []
+    @State private var rejected: Set<String> = []
+    @State private var newFrom = ""
+    @State private var newTo = ""
 
     var body: some View {
         let groups = map.cables
@@ -63,12 +66,19 @@ struct RigCablesView: View {
             }
             Text("One row per cable in the rig and project files. Sender and receiver are the names each device shows; the project columns are what a reset would set. Tick a cable once you've traced it on the rig.")
                 .font(.callout).foregroundStyle(.secondary)
-            if groups.isEmpty {
-                Text("No cables: with no project chosen Nexus only knows the open tabs. Pick a project to see its rig's cabling.")
-                    .foregroundStyle(.secondary).padding()
-            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: []) {
+                    if model.project.isEmpty {
+                        Text("No project chosen, so Nexus only knows the open tabs and no cables. Pick a project to see its rig's cabling.")
+                            .foregroundStyle(.secondary).padding(.vertical, 8)
+                    } else {
+                        if groups.isEmpty {
+                            Text("This rig's file has no cable map yet. A rig made with Capture as New Rig records the devices only, so Nexus doesn't know which output feeds which input. Add the cables below: Nexus can guess some from the names, and you can add the rest by hand.")
+                                .foregroundStyle(.secondary).padding(.vertical, 8)
+                        }
+                        suggestions
+                        addCable
+                    }
                     ForEach(groups) { group in
                         let rows = group.cables.filter { !onlyIssues || $0.verdict == .differ || $0.verdict == .unnamed }
                         if !rows.isEmpty {
@@ -97,6 +107,10 @@ struct RigCablesView: View {
                                             Text(c.evidence).foregroundStyle(.tertiary)
                                         }
                                         .font(.callout)
+                                        .contextMenu {
+                                            Button("Remove from the rig file") { model.removeCable(src: c.src, dst: c.dst) }
+                                                .disabled(!model.canEditRigWires)
+                                        }
                                     }
                                 }
                                 .padding(.vertical, 6)
@@ -112,6 +126,74 @@ struct RigCablesView: View {
                 .padding(.horizontal, 4)
             }
         }
+    }
+
+    /// Cables the names imply: tick off the wrong ones, add the rest in one go.
+    @ViewBuilder private var suggestions: some View {
+        let guesses = map.suggestedCables.filter { !rejected.contains($0.id) }
+        if !guesses.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Cables the names suggest (\(guesses.count))").font(.headline)
+                Text("Guesses from what the devices are called. Remove any that are wrong, then add the rest. They go into the rig file as evidence “named” until you trace them.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
+                    ForEach(guesses) { g in
+                        GridRow {
+                            Text(g.srcLabel)
+                            Image(systemName: "arrow.right").foregroundStyle(RigStyle.cable)
+                            Text(g.dstLabel)
+                            Text(g.why).foregroundStyle(.secondary)
+                            Button("Not this one") { rejected.insert(g.id) }.buttonStyle(.link)
+                        }
+                        .font(.callout)
+                    }
+                }
+                Button("Add \(guesses.count) cable\(guesses.count == 1 ? "" : "s") to the rig") {
+                    model.addCables(guesses.map { (src: $0.src, dst: $0.dst, evidence: "named") })
+                }
+                .disabled(!model.canEditRigWires)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RigStyle.panel, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// Pick an output and the input its cable lands on.
+    @ViewBuilder private var addCable: some View {
+        let used = Set(map.cables.flatMap(\.cables).map(\.dst))
+        HStack(spacing: 8) {
+            Text("Add a cable").font(.headline)
+            Picker("From", selection: $newFrom) {
+                Text("Choose an output").tag("")
+                ForEach(map.cableSources, id: \.self) { p in Text(portMenuText(p)).tag(p) }
+            }
+            .frame(maxWidth: 320)
+            Image(systemName: "arrow.right").foregroundStyle(RigStyle.cable)
+            Picker("To", selection: $newTo) {
+                Text("Choose an input").tag("")
+                ForEach(map.cableDestinations.filter { !used.contains($0) }, id: \.self) { p in Text(portMenuText(p)).tag(p) }
+            }
+            .frame(maxWidth: 320)
+            Button("Add") {
+                model.addCables([(src: newFrom, dst: newTo, evidence: "declared")])
+                newFrom = ""; newTo = ""
+            }
+            .disabled(newFrom.isEmpty || newTo.isEmpty || !model.canEditRigWires)
+            Spacer()
+        }
+        .padding(.bottom, 8)
+        if !model.canEditRigWires {
+            Text("This rig file was written by hand, so add cables under `wires:` in rigs/\(model.rig ?? "<rig>").yaml.")
+                .font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+        }
+    }
+
+    private func portMenuText(_ port: String) -> String {
+        let label = map.label(port)
+        guard let n = map.liveName(port).known, n != label else { return label }
+        return "\(label) “\(n)”"
     }
 
     private func projectText(_ c: RigMap.Cable) -> String {
@@ -145,15 +227,18 @@ struct RigFlowView: View {
     @State private var acrossOnly = true
 
     var body: some View {
-        let chains = map.chains.filter { !acrossOnly || $0.crossesDevices }
+        let all = map.chains
+        let anyAcross = all.contains(\.crossesDevices)
+        let chains = all.filter { !acrossOnly || !anyAcross || $0.crossesDevices }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Each signal traced back from where it ends to where it starts.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text(anyAcross ? "Each signal traced back from where it ends to where it starts."
+                     : "No cables between devices in this rig's file yet, so each signal stops at its own device. Add cables in the Cables tab.")
+                    .font(.callout).foregroundStyle(anyAcross ? Color.secondary : RigStyle.drift)
                 Spacer()
                 Label("cable", systemImage: "arrow.right").foregroundStyle(RigStyle.cable).font(.caption)
                 Label("route inside a device", systemImage: "arrow.right").foregroundStyle(.secondary).font(.caption)
-                Toggle("Only signals that cross devices", isOn: $acrossOnly).toggleStyle(.switch)
+                Toggle("Only signals that cross devices", isOn: $acrossOnly).toggleStyle(.switch).disabled(!anyAcross)
             }
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 8) {

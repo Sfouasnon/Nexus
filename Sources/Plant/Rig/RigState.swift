@@ -263,6 +263,78 @@ final class RigStateModel {
         }
     }
 
+    /// Adds cables to the rig file (rigs/<rig>.yaml and its json mirror), then reads again.
+    /// Only for a rig Nexus wrote itself (Capture as New Rig: JSON under a comment header);
+    /// a hand-written rig file is left alone and the message says where to add them.
+    func addCables(_ cables: [(src: String, dst: String, evidence: String)]) {
+        editRigWires { wires in
+            var added = 0
+            for c in cables where !wires.contains(where: { $0["from"]?.string == c.src && $0["to"]?.string == c.dst }) {
+                var w = OrderedMap<JSONValue>()
+                w["from"] = .string(c.src)
+                w["to"] = .string(c.dst)
+                w["evidence"] = .string(c.evidence)
+                wires.append(.object(w))
+                added += 1
+            }
+            return "Added \(added) cable\(added == 1 ? "" : "s") to the rig file"
+        }
+    }
+
+    /// Takes one cable out of the rig file Nexus wrote, then reads again.
+    func removeCable(src: String, dst: String) {
+        editRigWires { wires in
+            let before = wires.count
+            wires.removeAll { $0["from"]?.string == src && $0["to"]?.string == dst }
+            return before == wires.count ? "That cable isn't in the rig file (it comes from the project or workstation)."
+                : "Removed the cable from the rig file"
+        }
+    }
+
+    /// True when Nexus can add cables to this rig's file itself.
+    var canEditRigWires: Bool { rig.flatMap { rigFileBody($0) } != nil }
+
+    /// The rig file's header comments and JSON body, or nil if it isn't one Nexus wrote.
+    private func rigFileBody(_ rig: String) -> (header: String, body: OrderedMap<JSONValue>)? {
+        let yaml = topologyDir.appendingPathComponent("rigs/\(rig).yaml")
+        guard let text = try? String(contentsOf: yaml, encoding: .utf8) else { return nil }
+        let lines = text.components(separatedBy: "\n")
+        let header = lines.prefix { $0.hasPrefix("#") }
+        let rest = lines.dropFirst(header.count).joined(separator: "\n")
+        guard let doc = try? OrderedJSON.parse(Data(rest.utf8)), let obj = doc.object else { return nil }
+        return (header.map { $0 + "\n" }.joined(), obj)
+    }
+
+    private func editRigWires(_ change: (inout [JSONValue]) -> String) {
+        guard let rig else { message = "Pick a project first: cables belong to its rig."; return }
+        guard let file = rigFileBody(rig) else {
+            message = "rigs/\(rig).yaml is a hand-written rig file, so Nexus won't rewrite it. Add the cables under `wires:` there."
+            return
+        }
+        var doc = file.body
+        var wires = doc["wires"]?.array ?? []
+        let outcome = change(&wires)
+        doc["wires"] = .array(wires)
+        let text = JSONValue.object(doc).serialized() + "\n"
+        do {
+            let json = jsonDir.appendingPathComponent("rigs/\(rig).json")
+            if FileManager.default.fileExists(atPath: json.path) {
+                let keep = Self.snapshotsDir.appendingPathComponent("\(rig)-rig-before-\(Self.stamp()).json")
+                try? FileManager.default.copyItem(at: json, to: keep)
+            }
+            try Data((file.header + text).utf8).write(to: topologyDir.appendingPathComponent("rigs/\(rig).yaml"), options: .atomic)
+            try Data(text.utf8).write(to: json, options: .atomic)
+        } catch {
+            message = "Couldn't write the rig file: \(error.localizedDescription)"
+            return
+        }
+        NexusLog.shared.info("Rig State: \(outcome) (\(rig))")
+        let keepTab = tab
+        read()
+        tab = keepTab
+        message = outcome + ": rigs/\(rig).yaml. Nothing was sent to any device."
+    }
+
     /// Plain text of the last reading, for --rig-report and the log.
     var reportText: String {
         var lines = ["Rig State: \(project.isEmpty ? "no project" : project) (rig \(rig ?? "-"))", "", "Devices:"]

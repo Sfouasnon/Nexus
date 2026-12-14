@@ -81,6 +81,19 @@ do {
     check(summaries.first { $0.id == "atem2" }?.standardDrift == "2160p23.98", "atem2 standard drift")
     check(summaries.first { $0.id == "hd2" }?.online == false, "hd2 offline")
 
+    // A rig with no cable map (Capture as New Rig): Nexus guesses cables from the names.
+    var bare = topo
+    bare.wires = []
+    let guesses = RigMap(topo: bare, snapshot: snap).suggestedCables
+    let pairs = Set(guesses.map(\.id))
+    for want in ["atem1.aux1>cart.vh.in30", "atem1.aux2>cart.vh.in31", "atem1.aux24>hd1.in1", "atem2.aux24>hd2.in1"] {
+        check(pairs.contains(want), "guess \(want): \(pairs.sorted())")
+    }
+    check(guesses.count == 4, "only those four guesses: \(pairs.sorted())")
+    check(map.suggestedCables.isEmpty, "no guesses where the rig already has the cables")
+    print("Guessed cables:")
+    for g in guesses { print("  \(g.srcLabel) -> \(g.dstLabel): \(g.why)") }
+
     // Capture never keeps ATEM input names; everything else stays.
     let captured = RigMap.withoutATEMInputNames(snap, topo: topo)
     check(captured["devices"]?["atem1"]?["names"]?["atem1.in5"] == nil, "capture drops ATEM input names")
