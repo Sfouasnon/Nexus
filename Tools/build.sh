@@ -23,6 +23,9 @@ xcrun clang++ -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -arch 
 cp Resources/Info.plist "$APP/Info.plist"
 cp Resources/Nexus.icns "$APP/Resources/"
 cp Resources/Brand/Nexus-AppIcon.png "$APP/Resources/"
+# Topology json, seeded by Rig State into a Mac that has no Topology folder. Local captures stay out.
+mkdir -p "$APP/Resources/Topology"
+rsync -a --exclude '*.captured.json' --exclude 'fixtures/' Topology/json "$APP/Resources/Topology/"
 ASSET_CATALOG="build/NexusAssets.xcassets"
 APP_ICON_SET="$ASSET_CATALOG/AppIcon.appiconset"
 mkdir -p "$APP_ICON_SET"

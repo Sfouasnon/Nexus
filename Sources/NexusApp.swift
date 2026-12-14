@@ -535,11 +535,11 @@ final class NexusApp: NSObject, NSApplicationDelegate {
         }
         // Test runs (--rig-report, --capture-ui) must never take keyboard focus: keystrokes meant
         // for another app would land in a tab's name field. --rig-report needs no window at all.
-        let testRun = args.contains("--rig-report") || args.contains("--capture-ui")
+        let testRun = args.contains("--rig-report") || args.contains("--capture-new-rig") || args.contains("--capture-ui")
         if !testRun {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-        } else if !args.contains("--rig-report") {
+        } else if !args.contains("--rig-report"), !args.contains("--capture-new-rig") {
             window.orderFrontRegardless()
         }
         // Nothing is focused at launch, so typing never renames a device by accident.
@@ -565,6 +565,20 @@ final class NexusApp: NSObject, NSApplicationDelegate {
                 if let model = workspace.rigState {
                     model.project = args[i + 1]
                     model.read()
+                    let text = model.reportText + (model.message.map { "\n" + $0 + "\n" } ?? "")
+                    try? Data(text.utf8).write(to: URL(fileURLWithPath: args[i + 2]))
+                }
+                exit(0)
+            }
+        }
+        // --capture-new-rig <name> <file>: Rig State with no project, Capture as New Rig, write
+        // the report and message to <file>, and quit. For tests with --demo and --topology.
+        if let i = args.firstIndex(of: "--capture-new-rig"), args.indices.contains(i + 2) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in
+                if let model = workspace.rigState {
+                    model.project = ""
+                    model.read()
+                    model.captureNewRig(named: args[i + 1])
                     let text = model.reportText + (model.message.map { "\n" + $0 + "\n" } ?? "")
                     try? Data(text.utf8).write(to: URL(fileURLWithPath: args[i + 2]))
                 }

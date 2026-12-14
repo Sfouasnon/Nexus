@@ -75,7 +75,7 @@ struct RigReader {
     }
 
     /// A project-less topology with one device per open hardware tab, so Read Rig works with
-    /// no Topology project: ATEMs atem1..., Videohubs vh1..., HyperDecks deck1..., each at its
+    /// no Topology project: ATEMs atem1..., Videohubs vh1..., HyperDecks hd1..., each at its
     /// tab's address. The specs carry only what the reader needs (driver, aux and multiview
     /// counts), so ATEM sources are written as `sdk:<id>`.
     static func openTabsTopology(_ workspace: Workspace) -> Topology {
@@ -99,9 +99,36 @@ struct RigReader {
         }
         for (n, tab) in workspace.hyperdecks.enumerated() {
             var spec = OrderedMap<JSONValue>(); spec["driver"] = .string("hyperdeck")
-            add("deck\(n + 1)", tab.name, tab.host, spec)
+            add("hd\(n + 1)", tab.name, tab.host, spec)
         }
         return topo
+    }
+
+    /// A new rig's `devices:` block built from the open tabs, with the same ids as
+    /// `openTabsTopology`. Models are the library's: every ATEM is a Constellation 8K, a
+    /// Videohub with 20 or fewer inputs a 20x20, else a 40x40, every HyperDeck an Extreme 8K.
+    static func rigDevices(_ workspace: Workspace) -> OrderedMap<JSONValue> {
+        var out = OrderedMap<JSONValue>()
+        func add(_ id: String, _ model: String, _ host: String, _ label: String) {
+            var d = OrderedMap<JSONValue>()
+            d["model"] = .string(model)
+            let bare = String(host.split(separator: "%", maxSplits: 1).first ?? "")
+            if !bare.isEmpty, bare != "demo" { d["host"] = .string(bare) }
+            d["label"] = .string(label)
+            out[id] = .object(d)
+        }
+        for (n, tab) in workspace.atems.enumerated() {
+            add("atem\(n + 1)", "bmd.atem.constellation.8k.uhd", tab.bridge.switcherAddress(0), tab.displayName)
+        }
+        for (n, tab) in workspace.routers.enumerated() {
+            let inputs = tab.store.device.videoInputCount
+            add("vh\(n + 1)", inputs > 0 && inputs <= 20 ? "bmd.videohub.20x20.12g" : "bmd.videohub.40x40.12g",
+                tab.store.host, tab.displayName)
+        }
+        for (n, tab) in workspace.hyperdecks.enumerated() {
+            add("hd\(n + 1)", "bmd.hyperdeck.extreme.8k", tab.host, tab.name)
+        }
+        return out
     }
 
     /// Project device -> (tab, how it was matched), or nil when no tab is left for it.
