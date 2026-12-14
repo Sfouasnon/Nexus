@@ -65,6 +65,7 @@ final class CompanionProjects {
 
     func refresh() {
         listing = true
+        preview = .none
         let client = CRClient(endpoints: endpoints)
         Task {
             do {
@@ -158,7 +159,7 @@ final class CompanionProjects {
             do {
                 next = .ready(path, try await client.preview(path: path))
             } catch CRError.refused(404, _) {
-                next = .unavailable(path, "This CompanionRouting doesn't offer a preview yet. Open in CompanionRouting shows the pages there.")
+                next = .unavailable(path, "CompanionRouting at \(client.endpoints.base.absoluteString) answered \"not found\" for /api/nexus/preview, so it doesn't offer a preview yet (it needs CompanionRouting 1b24d97 or later). Open in CompanionRouting shows the pages there.")
             } catch CRError.refused(400, let why) {
                 next = .unavailable(path, "CompanionRouting couldn't preview this project: \(why)")
             } catch {

@@ -363,7 +363,8 @@ struct NexusSurface: View {
                 ATEMPanel(bridge: atem.bridge, feature: atem.page, session: 0, window: window)
                     .id("atem-panel-\(atem.id)")
             } else if let deck = selectedHyperDeck {
-                DeckView(deck: deck.deck, onRemove: { showingRemoveConfirmation = true }, onChange: { deck.save() })
+                DeckView(deck: deck.deck, onRemove: { showingRemoveConfirmation = true }, onChange: { deck.save() },
+                         onConnectChoice: { deck.setAutoConnect($0) })
                     .id("hyperdeck-panel-\(deck.id)")
             } else if workspace.selection.isEmpty {
                 ContentUnavailableView {
