@@ -679,3 +679,54 @@ struct RigMap {
         return .object(root)
     }
 }
+
+/// A rig file Nexus wrote itself (Capture as New Rig): comment lines, then JSON (valid YAML),
+/// with a json/ mirror that Nexus loads. Cables are added to and removed from its `wires`.
+/// A hand-written rig file (YAML proper) is never rewritten: `read` returns nil for it.
+enum RigFile {
+    static func read(_ yaml: URL) -> (header: String, body: OrderedMap<JSONValue>)? {
+        guard let text = try? String(contentsOf: yaml, encoding: .utf8) else { return nil }
+        let lines = text.components(separatedBy: "\n")
+        let header = lines.prefix { $0.hasPrefix("#") }
+        let rest = lines.dropFirst(header.count).joined(separator: "\n")
+        guard let doc = try? OrderedJSON.parse(Data(rest.utf8)), let obj = doc.object else { return nil }
+        return (header.map { $0 + "\n" }.joined(), obj)
+    }
+
+    /// Appends the cables not already there; returns how many it added.
+    static func add(_ cables: [(src: String, dst: String, evidence: String)], to wires: inout [JSONValue]) -> Int {
+        var added = 0
+        for c in cables where !c.src.isEmpty && !c.dst.isEmpty
+            && !wires.contains(where: { $0["from"]?.string == c.src && $0["to"]?.string == c.dst }) {
+            var w = OrderedMap<JSONValue>()
+            w["from"] = .string(c.src)
+            w["to"] = .string(c.dst)
+            w["evidence"] = .string(c.evidence)
+            wires.append(.object(w))
+            added += 1
+        }
+        return added
+    }
+
+    /// Takes a cable out; false if it wasn't there.
+    static func remove(src: String, dst: String, from wires: inout [JSONValue]) -> Bool {
+        let before = wires.count
+        wires.removeAll { $0["from"]?.string == src && $0["to"]?.string == dst }
+        return wires.count != before
+    }
+
+    /// Applies `change` to the file's wires and writes the yaml (same header) and its json
+    /// mirror. Returns what `change` said, or nil (and writes nothing) for a hand-written file.
+    static func edit(yaml: URL, json: URL, _ change: (inout [JSONValue]) -> String) throws -> String? {
+        guard let file = read(yaml) else { return nil }
+        var doc = file.body
+        var wires = doc["wires"]?.array ?? []
+        let outcome = change(&wires)
+        doc["wires"] = .array(wires)
+        let text = JSONValue.object(doc).serialized() + "\n"
+        try FileManager.default.createDirectory(at: json.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((file.header + text).utf8).write(to: yaml, options: .atomic)
+        try Data(text.utf8).write(to: json, options: .atomic)
+        return outcome
+    }
+}

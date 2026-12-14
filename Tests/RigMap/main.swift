@@ -94,6 +94,48 @@ do {
     print("Guessed cables:")
     for g in guesses { print("  \(g.srcLabel) -> \(g.dstLabel): \(g.why)") }
 
+    // Adding and removing cables in a rig file Nexus wrote, on a copy of the Topology json.
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("rigmap-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.removeItem(at: tmp)
+    let tmpJSON = tmp.appendingPathComponent("json")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: jsonDir, to: tmpJSON)
+    try FileManager.default.createDirectory(at: tmp.appendingPathComponent("rigs"), withIntermediateDirectories: true)
+    let rigBody = #"{"rig": "cap", "label": "Captured", "devices": {"atem1": {"model": "bmd.atem.constellation.8k.uhd", "label": "ATEM 1"}, "vh1": {"model": "bmd.videohub.40x40.12g", "label": "Videohub 1"}, "hd1": {"model": "bmd.hyperdeck.extreme.8k", "label": "HyperDeck 1"}}}"#
+    let header = "# Rig written by Nexus (Rig State > Capture as New Rig) from its open tabs.\n# JSON is valid YAML.\n"
+    let yaml = tmp.appendingPathComponent("rigs/cap.yaml"), rigJSON = tmpJSON.appendingPathComponent("rigs/cap.json")
+    try Data((header + rigBody + "\n").utf8).write(to: yaml)
+    try Data((rigBody + "\n").utf8).write(to: rigJSON)
+    try Data(#"{"project": "cap", "label": "Captured (rig only)", "rig": "cap"}"#.utf8)
+        .write(to: tmpJSON.appendingPathComponent("projects/cap.json"))
+    let toAdd: [(src: String, dst: String, evidence: String)] = [
+        (src: "atem1.aux1", dst: "vh1.in30", evidence: "named"),
+        (src: "atem1.aux24", dst: "hd1.in1", evidence: "declared"),
+        (src: "atem1.aux1", dst: "vh1.in30", evidence: "named")]
+    let out = try RigFile.edit(yaml: yaml, json: rigJSON) { wires -> String in
+        let n = RigFile.add(toAdd, to: &wires)
+        return "added \(n)"
+    }
+    check(out == "added 2", "add skips a duplicate: \(out ?? "nil")")
+    let yamlText = try String(contentsOf: yaml, encoding: .utf8)
+    check(yamlText.hasPrefix(header), "yaml keeps its header")
+    var loaded = try TopologyLoader(root: tmpJSON).project("cap")
+    check(loaded.wires.map { "\($0.src)>\($0.dst):\($0.evidence)" } == ["atem1.aux1>vh1.in30:named", "atem1.aux24>hd1.in1:declared"],
+          "loader reads the added cables: \(loaded.wires.map(\.src))")
+    check(!loaded.hasErrors, "rig with added cables loads clean: \(loaded.issues.map(\.message))")
+    let removed = try RigFile.edit(yaml: yaml, json: rigJSON) { wires in
+        RigFile.remove(src: "atem1.aux1", dst: "vh1.in30", from: &wires) ? "removed" : "missing"
+    }
+    check(removed == "removed", "remove")
+    loaded = try TopologyLoader(root: tmpJSON).project("cap")
+    check(loaded.wires.count == 1 && loaded.wires.first?.dst == "hd1.in1", "one cable left after remove")
+    let handWritten = topoDir.appendingPathComponent("rigs/hercules-stage.yaml")
+    let before = try Data(contentsOf: handWritten)
+    check(try RigFile.edit(yaml: handWritten, json: tmp.appendingPathComponent("x.json")) { _ in "x" } == nil,
+          "a hand-written rig file is refused")
+    check(try Data(contentsOf: handWritten) == before, "and left untouched")
+    try? FileManager.default.removeItem(at: tmp)
+
     // Capture never keeps ATEM input names; everything else stays.
     let captured = RigMap.withoutATEMInputNames(snap, topo: topo)
     check(captured["devices"]?["atem1"]?["names"]?["atem1.in5"] == nil, "capture drops ATEM input names")
