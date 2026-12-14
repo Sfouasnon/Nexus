@@ -23,8 +23,26 @@
     "decim_c": {
       "model": "decimator.12g-cross",
       "label": "Decimator C"
+    },
+    "hi5_tl": {
+      "model": "aja.hi5-12g",
+      "label": "Hi5 Top Left"
+    },
+    "hi5_tr": {
+      "model": "aja.hi5-12g",
+      "label": "Hi5 Top Right"
     }
   },
+  "wires": [
+    {
+      "from": "vh.out1",
+      "to": "hi5_tl.in1"
+    },
+    {
+      "from": "vh.out2",
+      "to": "hi5_tr.in1"
+    }
+  ],
   "inputs": {
     "vh.in25": {
       "label": "Witcam 1",

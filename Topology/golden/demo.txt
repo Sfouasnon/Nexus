@@ -9,10 +9,10 @@ HERCULES -- validate as documented (36 cameras)
   [WARN] insert cart.ext_lut_a (A Ext LUT) is empty -- routes needing it are unavailable
   [WARN] insert cart.ext_lut_b (B Ext LUT) is empty -- routes needing it are unavailable
   [WARN] insert cart.ext_lut_c (C Ext LUT) is empty -- routes needing it are unavailable
-  [INFO] 70 wires, 58 not cable-verified (diagram/companion/planned)
+  [INFO] 72 wires, 58 not cable-verified (diagram/companion/planned)
 
 HERCULES -- validate at 42 cameras (37-42 -> ATEM 2 inputs 9-14, planned)
-  [INFO] 76 wires, 64 not cable-verified (diagram/companion/planned)
+  [INFO] 78 wires, 64 not cable-verified (diagram/companion/planned)
   cameras loaded: 42
 
 ==============================================================================

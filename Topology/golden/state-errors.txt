@@ -111,7 +111,7 @@ decks:
   [WARN] insert cart.ext_lut_a (A Ext LUT) is empty -- routes needing it are unavailable
   [WARN] insert cart.ext_lut_b (B Ext LUT) is empty -- routes needing it are unavailable
   [WARN] insert cart.ext_lut_c (C Ext LUT) is empty -- routes needing it are unavailable
-  [INFO] 75 wires, 63 not cable-verified (diagram/companion/planned)
+  [INFO] 77 wires, 63 not cable-verified (diagram/companion/planned)
   [ERROR] state (project): standard 2160p23.976 is not a video standard Nexus knows (e.g. 2160p23.98)
   [ERROR] state (project): names: atem1.in1 is an ATEM input; ATEM input names stay generic on the switcher (Nexus Space #4)
   [ERROR] state (project): names: HyperDeck 1 has no port names Nexus can set
