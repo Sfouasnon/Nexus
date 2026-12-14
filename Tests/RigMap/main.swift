@@ -1,0 +1,100 @@
+import Foundation
+
+// Rig State map checks. Built by Tools/test-rigmap.sh.
+//
+//   build/rigmap-tests <Topology dir>
+//
+// Lays the fixture snapshot (Topology/json/fixtures/snapshot-hercules.json) over
+// hercules-rebuild and checks the cable list, signal chains and device rows. Exits 0 only
+// if every check passes. Pure logic: no device, no AppKit.
+
+let args = CommandLine.arguments
+let topoDir = URL(fileURLWithPath: args.count > 1 ? args[1] : "Topology", isDirectory: true)
+let jsonDir = topoDir.appendingPathComponent("json")
+var failures = 0
+
+func check(_ ok: Bool, _ what: String) {
+    if !ok {
+        failures += 1
+        print("FAIL: \(what)")
+    }
+}
+
+do {
+    let topo = try TopologyLoader(root: jsonDir).project("hercules-rebuild")
+    var snap = try OrderedJSON.parse(contentsOf: jsonDir.appendingPathComponent("fixtures/snapshot-hercules.json"))
+    // An ATEM input name, as RigReader now reads them.
+    if case .object(var root) = snap, var devs = root["devices"]?.object, var a1 = devs["atem1"]?.object,
+       var names = a1["names"]?.object {
+        names["atem1.in5"] = .string("BA Cam")
+        a1["names"] = .object(names)
+        devs["atem1"] = .object(a1)
+        root["devices"] = .object(devs)
+        snap = .object(root)
+    }
+    let map = RigMap(topo: topo, snapshot: snap)
+
+    print("Cables:")
+    for line in map.cableReport { print("  " + line) }
+    print("Signals across devices:")
+    for line in map.chainReport { print("  " + line) }
+
+    // Cables: both ends' names.
+    let all = map.cables.flatMap(\.cables)
+    let aux1 = all.first { $0.src == "atem1.aux1" && $0.dst == "cart.vh.in30" }
+    check(aux1?.srcName == .named("Cart Return 1"), "aux1 sender name")
+    check(aux1?.dstName == .named("ATEM 1 Aux 1"), "aux1 receiver name")
+    check(aux1?.verdict == .differ, "aux1 two names")
+    let aux3 = all.first { $0.src == "atem1.aux3" }
+    check(aux3?.srcName == .factory("Aux 3") && aux3?.verdict == .unnamed, "aux3 factory label")
+    let rec = all.first { $0.src == "atem1.aux24" }
+    check(rec?.dstName == .notRead, "deck input has no name: \(String(describing: rec?.dstName))")
+    let hd2 = all.first { $0.src == "atem2.aux24" }
+    check(hd2?.dstName == .offline && hd2?.verdict == .unknown, "hd2 offline")
+    let cam = all.first { $0.dst == "atem1.in5" }
+    check(cam?.srcName == .project("BA Cam") && cam?.dstName == .named("BA Cam") && cam?.verdict == .match,
+          "camera cable matches the read input name: \(String(describing: cam))")
+    check(map.cables.contains { $0.title == "Camera array → ATEM 1" }, "camera group title: \(map.cables.map(\.title))")
+
+    // Chains: Videohub Out 1 traced back to ATEM 1 Program over the Aux 1 cable.
+    let out1 = map.chains.first { $0.end == "cart.vh.out1" }
+    check(out1?.hops.map(\.port) == ["atem1.int1", "atem1.aux1", "cart.vh.in30", "cart.vh.out1"],
+          "out1 chain: \(out1?.hops.map(\.port) ?? [])")
+    check(out1?.hops.map(\.link) == [.route, .cable, .route, nil], "out1 links")
+    check(out1?.crossesDevices == true, "out1 crosses devices")
+    let deck = map.chains.first { $0.end == "hd1.in1" }
+    check(deck?.hops.map(\.port) == ["atem1.int3", "atem1.aux24", "hd1.in1"], "deck chain: \(deck?.hops.map(\.port) ?? [])")
+    check(map.chains.contains { $0.end == "atem2.in5" }, "ATEM 2 In 5 fed from ATEM 1 is a chain end")
+
+    // Devices.
+    let rows = map.routerRows("cart.vh")
+    check(rows.count == 40, "40 router outputs")
+    check(rows[0].feed?.contains("ATEM 1 Aux 1") == true, "out1 feed: \(rows[0].feed ?? "-")")
+    check(rows.filter(\.notable).count < 40 && rows[0].notable, "notable filter")
+    let auxes = map.auxRows("atem1")
+    check(auxes.first?.goesTo.first?.hasPrefix(map.label("cart.vh.in30")) == true, "aux1 goes to: \(auxes.first?.goesTo ?? [])")
+    check(auxes.first { $0.number == 2 }?.nameDrift == "Cart Return 2", "aux2 name drift")
+    check(map.label("sdk:2001") == "Color 1", "sdk label")
+    let mv1 = map.multiviews("atem1").first { $0.port == "atem1.mv1" }
+    check(mv1?.layout == "3" && mv1?.layoutDrift == "15", "mv1 layout drift: \(String(describing: mv1?.layoutDrift))")
+    let summaries = map.devices
+    check(summaries.first { $0.id == "atem2" }?.standardDrift == "2160p23.98", "atem2 standard drift")
+    check(summaries.first { $0.id == "hd2" }?.online == false, "hd2 offline")
+
+    // Capture never keeps ATEM input names; everything else stays.
+    let captured = RigMap.withoutATEMInputNames(snap, topo: topo)
+    check(captured["devices"]?["atem1"]?["names"]?["atem1.in5"] == nil, "capture drops ATEM input names")
+    check(captured["devices"]?["atem1"]?["names"]?["atem1.aux1"]?.string == "Cart Return 1", "capture keeps aux names")
+    check(captured["devices"]?["cart.vh"]?["names"]?["cart.vh.in1"]?.string == "A 5OC", "capture keeps Videohub input names")
+
+    // Factory labels.
+    check(RigMap.isFactory("Input 7", port: "cart.vh.in7"), "Input 7 is factory")
+    check(!RigMap.isFactory("Input 7", port: "cart.vh.in8"), "Input 7 on in8 is a name")
+    check(!RigMap.isFactory("A 5OC", port: "cart.vh.in1"), "A 5OC is a name")
+} catch {
+    failures += 1
+    print("FAIL: \(error)")
+}
+
+print(failures == 0 ? "rigmap: all checks passed" : "rigmap: \(failures) failed")
+exit(failures == 0 ? 0 : 1)
