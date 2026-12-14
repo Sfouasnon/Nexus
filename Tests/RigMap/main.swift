@@ -80,6 +80,14 @@ do {
     let summaries = map.devices
     check(summaries.first { $0.id == "atem2" }?.standardDrift == "2160p23.98", "atem2 standard drift")
     check(summaries.first { $0.id == "hd2" }?.online == false, "hd2 offline")
+    // USB converters and LUT boxes Nexus can't read are listed with how they're set.
+    let decim = summaries.first { $0.id == "cart.decim_a" }
+    check(decim?.control?.contains("Decimator USB Control Panel") == true && decim?.control?.contains("USB") == true,
+          "Decimator A listed as vendor-app device: \(String(describing: decim?.control))")
+    check(summaries.first { $0.id == "cart.lutbox_a" }?.control?.contains("WonderLookPro") == true, "IS-mini listed")
+    check(!summaries.contains { $0.id == "cart.lutbox_c" }, "generic LUT box C not listed")
+    check(summaries.filter { $0.id == "cart.vh" }.count == 1 && summaries.first { $0.id == "cart.vh" }?.control == nil,
+          "Videohub listed once, from the snapshot")
 
     // A rig with no cable map (Capture as New Rig): Nexus guesses cables from the names.
     var bare = topo

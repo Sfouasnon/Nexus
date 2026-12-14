@@ -1,6 +1,14 @@
 # Technoprops cart: differs from smartcart-40 on inputs 25-40 and outputs 31-40.
 workstation: smartcart-40.technoprops
 extends: smartcart-40
+# Stage cart hardware (Stephen 2026-12-14): 12G-CROSS down-converters and two IS-mini 4K
+# LUT boxes. LUT box C keeps the generic model until we know what's fitted there.
+devices:
+  lutbox_a:  {model: tvlogic.is-mini-4k, look: cart, label: Cart LUT box A}
+  lutbox_b:  {model: tvlogic.is-mini-4k, look: cart, label: Cart LUT box B}
+  decim_a:   {model: decimator.12g-cross, label: Decimator A}
+  decim_b:   {model: decimator.12g-cross, label: Decimator B}
+  decim_c:   {model: decimator.12g-cross, label: Decimator C}
 inputs:
   vh.in25: {label: Witcam 1,     slot: witcam.1, res: 1080p}
   vh.in26: {label: Witcam 2,     slot: witcam.2, res: 1080p}

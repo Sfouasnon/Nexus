@@ -370,9 +370,22 @@ struct RigMap {
         var standard: String?
         var standardDrift: String?
         var driftCount: Int
+        /// Set for a device Nexus can't read (a USB converter or LUT box): how it is set instead.
+        var control: String? = nil
     }
 
     var devices: [DeviceSummary] {
+        read + topo.devices.entries.compactMap { pair -> DeviceSummary? in
+            guard snapshotDevices[pair.key] == nil, let c = pair.value.spec.control else { return nil }
+            let how = [c.transport?.uppercased(), c.vendorApp.map { "set in \($0)" }].compactMap { $0 }
+            let model = pair.value.spec.raw["vendor"]?.string.map { "\($0) \(pair.value.model)" } ?? pair.value.model
+            return DeviceSummary(id: pair.key, label: pair.value.label, driver: nil, online: false, address: nil,
+                                 standard: nil, standardDrift: nil, driftCount: 0,
+                                 control: ([model] + how + ["not read by Nexus"]).joined(separator: " · "))
+        }
+    }
+
+    private var read: [DeviceSummary] {
         snapshotDevices.entries.map { pair -> DeviceSummary in
             let devID = pair.key, e = pair.value
             let std = e["standard"]?.string

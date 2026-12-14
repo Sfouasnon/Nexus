@@ -298,7 +298,7 @@ struct RigDevicesView: View {
             List(devices, selection: $selection) { d in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Circle().fill(d.online ? Color.green : Color.red).frame(width: 8, height: 8)
+                        Circle().fill(d.control != nil ? Color.gray : d.online ? Color.green : Color.red).frame(width: 8, height: 8)
                         Text(d.label).fontWeight(.semibold)
                         Spacer()
                         if d.driftCount > 0 {
@@ -336,7 +336,9 @@ private struct DeviceDetail: View {
                 DriftText(want: device.standardDrift)
                 Spacer()
             }
-            if !device.online {
+            if let control = device.control {
+                Text(control).foregroundStyle(.secondary)
+            } else if !device.online {
                 Text("Offline or no tab, so nothing was read from it.").foregroundStyle(.secondary)
             }
             switch device.driver ?? "" {

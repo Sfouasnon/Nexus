@@ -71,6 +71,31 @@ models:
     transform: downconvert_1080
     pairs: 1
 
+  # Rack converters and LUT boxes that Nexus can't drive yet. `control:` says how they
+  # are set today: level inventory (listed only) | read (status readback) | read_write;
+  # transport usb | ip; vendor_app = the software that owns the device's settings.
+  decimator.12g-cross:          # used as a fixed down-converter, outside the show standard
+    vendor: Decimator Design
+    behaviour: transform
+    transform: downconvert_1080
+    pairs: 1
+    control: {level: inventory, transport: usb, vendor_app: Decimator USB Control Panel}
+    notes: Scaler, SDI/HDMI output source, reference and genlock are set on the unit.
+
+  aja.hi5-12g:                  # 12G-SDI to HDMI 2.0; output follows input, no standard to set
+    vendor: AJA
+    behaviour: passthru
+    pairs: 1
+    control: {level: inventory, transport: usb, vendor_app: AJA Mini-Config}
+
+  tvlogic.is-mini-4k:           # 3D LUT box; output follows input
+    vendor: TVLogic
+    behaviour: transform
+    transform: lut
+    pairs: 1
+    control: {level: inventory, transport: usb, vendor_app: WonderLookPro}
+    notes: USB or Gigabit LAN, never both at once.
+
   sdi.da.1x4:
     behaviour: passthru
     fanout: 4

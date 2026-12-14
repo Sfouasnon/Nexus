@@ -46,6 +46,12 @@ struct EquipmentSpec: Equatable {
         return f.int
     }
     var hasSelectors: Bool { raw["selectors"]?.truthy ?? false }
+    /// How a device Nexus has no driver for is set today (`control:` in the library):
+    /// level inventory | read | read_write, transport usb | ip, and the vendor app.
+    var control: (level: String, transport: String?, vendorApp: String?)? {
+        guard let c = raw["control"], c.truthy else { return nil }
+        return (c["level"]?.string ?? "inventory", c["transport"]?.string, c["vendor_app"]?.string)
+    }
     /// The switcher's own sources an aux can select (program, clean feed), in library
     /// order. Port `<dev>.int<N>` is the Nth. `id` is the Switcher SDK source ID.
     var internalSources: [(key: String, id: Int64, label: String)] {
