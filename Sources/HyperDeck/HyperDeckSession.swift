@@ -18,9 +18,14 @@ final class HyperDeckSession: Identifiable {
         if demo {
             deck = DeckStore.demo(name: name, host: host.isEmpty ? "172.20.114.18\(3 + number)" : host)
         } else {
-            // As before, a deck waits for Connect: each connection takes one of the deck's
-            // client slots on TCP 9993, which REDConductor and Companion also need.
+            // Each connection takes one of the deck's client slots on TCP 9993, which
+            // REDConductor and Companion also need. So a deck connects at launch only if it
+            // was connected (Connect pressed) and not Disconnected since, like the ATEM and
+            // Videohub tabs.
             deck = DeckStore(name: name, host: host, recordLocked: defaults.bool(forKey: "recordLocked"))
+            if defaults.bool(forKey: "autoConnect"), !host.trimmingCharacters(in: .whitespaces).isEmpty {
+                deck.connect()
+            }
         }
     }
 
@@ -49,4 +54,7 @@ final class HyperDeckSession: Identifiable {
     }
 
     func disconnect() { deck.disconnect() }
+
+    /// Remembers Connect (true) or Disconnect (false) for the next launch.
+    func setAutoConnect(_ on: Bool) { defaults.set(on, forKey: "autoConnect") }
 }

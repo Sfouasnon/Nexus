@@ -4,6 +4,8 @@ struct DeckView: View {
     @Bindable var deck: DeckStore
     let onRemove: () -> Void
     let onChange: () -> Void
+    /// The tech pressed Connect (true) or Disconnect (false): whether to connect at launch.
+    var onConnectChoice: (Bool) -> Void = { _ in }
     @State private var shuttle = 0.0
     @State private var pendingStandard: String?
 
@@ -62,10 +64,12 @@ struct DeckView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospacedDigit())
                 .frame(width: 180)
-                .onSubmit { onChange(); deck.connect() }
+                .onSubmit { onChange(); deck.connect(); onConnectChoice(true) }
             Button(deck.connection == .offline ? "Connect" : "Disconnect") {
                 onChange()
-                deck.connection == .offline ? deck.connect() : deck.disconnect()
+                let connecting = deck.connection == .offline
+                connecting ? deck.connect() : deck.disconnect()
+                onConnectChoice(connecting)
             }
             .buttonStyle(.borderedProminent)
             .disabled(deck.isDemo)
