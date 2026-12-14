@@ -219,7 +219,7 @@ func runSurfaceTests(loader: TopologyLoader, topoDir: URL, check: (Bool, String)
         let rev3 = project()["fileRevision"] as? String ?? ""
         check(rev3.hasPrefix("sha256:") && rev3.count == 23, "engine: fileRevision is sha256:<16 hex>")
         // Same rule as streamdeck/mock/mock_server.py file_revision(); update with the JSON mirror.
-        check(rev3 == "sha256:5c1cbfb64e44f802", "engine: fileRevision matches the Python mock's (got \(rev3))")
+        check(rev3 == "sha256:ddb15708ea2ebafe", "engine: fileRevision matches the Python mock's (got \(rev3))")
         try engine.load(project: "example-3cam")
         check(project()["fileRevision"] as? String == rev3, "engine: same files give the same fileRevision")
         try engine.load(project: "hercules-rebuild")
