@@ -150,9 +150,10 @@ struct RigFlowView: View {
                 Label("route inside a device", systemImage: "arrow.right").foregroundStyle(.secondary).font(.caption)
                 Toggle("Only signals that cross devices", isOn: $acrossOnly).toggleStyle(.switch)
             }
-            ScrollView([.vertical, .horizontal]) {
+            ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(chains) { chain in
+                        ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
                             ForEach(chain.hops) { hop in
                                 HopCard(hop: hop)
@@ -164,12 +165,14 @@ struct RigFlowView: View {
                                 }
                             }
                         }
+                        }
                     }
                     if chains.isEmpty {
                         Text("Nothing to trace yet: read the rig with a project chosen.").foregroundStyle(.secondary)
                     }
                 }
                 .padding(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

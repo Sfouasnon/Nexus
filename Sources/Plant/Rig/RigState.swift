@@ -369,6 +369,7 @@ struct RigStateSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(20)
+        .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 1100, idealWidth: 1280, minHeight: 720, idealHeight: 820)
         .alert("Capture as the default for \(model.rig ?? "this rig")?", isPresented: $confirmCapture) {
             Button("Cancel", role: .cancel) {}
