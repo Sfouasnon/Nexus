@@ -9,6 +9,11 @@ devices:
   decim_a:   {model: decimator.12g-cross, label: Decimator A}
   decim_b:   {model: decimator.12g-cross, label: Decimator B}
   decim_c:   {model: decimator.12g-cross, label: Decimator C}
+  hi5_tl:    {model: aja.hi5-12g, label: Hi5 Top Left}       # in line before the Top Left display
+  hi5_tr:    {model: aja.hi5-12g, label: Hi5 Top Right}      # in line before the Top Right display
+wires:
+  - {from: vh.out1, to: hi5_tl.in1}
+  - {from: vh.out2, to: hi5_tr.in1}
 inputs:
   vh.in25: {label: Witcam 1,     slot: witcam.1, res: 1080p}
   vh.in26: {label: Witcam 2,     slot: witcam.2, res: 1080p}
