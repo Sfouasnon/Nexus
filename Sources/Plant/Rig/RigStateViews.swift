@@ -46,6 +46,8 @@ struct RigCablesView: View {
     let map: RigMap
     @Bindable var model: RigStateModel
     @State private var onlyIssues = false
+    /// Groups opened or closed by hand; small groups start open, big ones closed.
+    @State private var toggled: Set<String> = []
 
     var body: some View {
         let groups = map.cables
@@ -70,7 +72,9 @@ struct RigCablesView: View {
                     ForEach(groups) { group in
                         let rows = group.cables.filter { !onlyIssues || $0.verdict == .differ || $0.verdict == .unnamed }
                         if !rows.isEmpty {
-                            DisclosureGroup {
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { (rows.count <= 12) != toggled.contains(group.id) },
+                                set: { _ in if toggled.contains(group.id) { toggled.remove(group.id) } else { toggled.insert(group.id) } })) {
                                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                                     GridRow {
                                         Text("Traced"); Text("From"); Text("Sender calls it"); Text("")
