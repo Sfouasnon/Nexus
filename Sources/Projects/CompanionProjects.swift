@@ -15,6 +15,14 @@ final class CompanionProjects {
     private(set) var listError: String?
     private(set) var listing = false
     private(set) var phase: Phase = .idle
+    /// The selected project's pages, for checking before a load.
+    enum PreviewState: Equatable {
+        case none
+        case loading(String)
+        case ready(String, CRPreview)
+        case unavailable(String, String)
+    }
+    private(set) var preview: PreviewState = .none
     /// Bumped when the link changes, so the sheet re-reads it.
     private(set) var linkToken = 0
 
@@ -136,4 +144,26 @@ final class CompanionProjects {
     }
 
     func clearPhase() { if !busy { phase = .idle } }
+
+    /// Asks CompanionRouting for the project's pages. Nothing goes to Companion.
+    func loadPreview(_ project: CRProject?) {
+        guard let project else { preview = .none; return }
+        if case .ready(let p, _) = preview, p == project.path { return }
+        if case .loading(let p) = preview, p == project.path { return }
+        preview = .loading(project.path)
+        let client = CRClient(endpoints: endpoints)
+        let path = project.path
+        Task {
+            let next: PreviewState
+            do {
+                next = .ready(path, try await client.preview(path: path))
+            } catch CRError.refused(404, _) {
+                next = .unavailable(path, "This CompanionRouting doesn't offer a preview yet. Open in CompanionRouting shows the pages there.")
+            } catch {
+                next = .unavailable(path, "No preview: \(error)")
+            }
+            // Keep only the answer for what is still selected.
+            if case .loading(let p) = preview, p == path { preview = next }
+        }
+    }
 }

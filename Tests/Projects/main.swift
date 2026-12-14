@@ -123,6 +123,12 @@ do {
     else { check(false, "unreachable: got \(error)") }
 }
 
+// MARK: Preview parsing
+
+let pv = try CRPreview.parse(Data(##"{"name":"X","hardware":[{"label":"ATEM 1"},"VideoHub 40x40"],"pages":[{"page":"2","buttons":[{"row":0,"col":9,"label":"Go","bg":"#ff0000"}]}]}"##.utf8))
+check(pv.hardware == ["ATEM 1", "VideoHub 40x40"] && pv.pages[0].number == 2 && pv.pages[0].columns == 10
+      && pv.pages[0].buttons[0].text == "Go" && pv.pages[0].buttons[0].color == "#ff0000", "preview takes alternate keys")
+
 // MARK: Links
 
 let linkURL = FileManager.default.temporaryDirectory.appendingPathComponent("cr-links-\(getpid()).json")
@@ -144,6 +150,9 @@ if let mock = ProcessInfo.processInfo.environment["CR_MOCK_URL"], let base = URL
     check(projects.first { $0.name == "broken" }?.readable == false, "mock unreadable row")
     let sent = try await client.loadAsIs(path: projects[1].path, isLive: { false })
     check(sent.name == "Azores Demo" && sent.backup != nil, "mock load as is: \(sent)")
+    let preview = try await client.preview(path: projects[0].path)
+    check(preview.name == "12 Camera Array" && preview.pages.count == 3 && preview.pages[0].columns == 8
+          && preview.pages[0].buttons.contains { $0.text == "A Cams" && $0.color == "#d9605a" }, "mock preview: \(preview.pages.first?.buttons.count ?? 0) buttons")
     func post(_ path: String, _ body: String) async throws {
         var r = URLRequest(url: base.appendingPathComponent(path))
         r.httpMethod = "POST"
