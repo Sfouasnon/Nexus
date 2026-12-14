@@ -92,6 +92,66 @@ struct CRProject: Equatable, Identifiable, Sendable {
     }
 }
 
+/// What a project will put on Companion, as CompanionRouting renders it: the pages of
+/// buttons, for checking before Load as is. From GET /api/nexus/preview?path=<path>
+/// (CompanionRouting PR #210, board #21 msg 129):
+///
+///     {name, hardware: ["VideoHub 40x40", "ATEM 1"], groups: [{name, color}],
+///      pages: [{number, name, rows, columns,
+///               buttons: [{row, column, text, color, textColor}]}]}
+///
+/// Rows and columns are 0-based; colors are "#RRGGBB"; text lines are joined by "\n".
+/// A bad or missing path answers 400; a CompanionRouting without the call answers 404.
+struct CRPreview: Equatable, Sendable {
+    struct Button: Equatable, Sendable {
+        var row: Int
+        var column: Int
+        var text: String
+        var color: String?
+        var textColor: String?
+    }
+    struct Page: Equatable, Sendable {
+        var number: Int
+        var name: String
+        var rows: Int
+        var columns: Int
+        var buttons: [Button]
+    }
+    struct Group: Equatable, Sendable {
+        var name: String
+        var color: String?
+    }
+    var name: String
+    var hardware: [String] = []
+    var groups: [Group] = []
+    var pages: [Page] = []
+
+    static func parse(_ data: Data) throws -> CRPreview {
+        guard let d = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw CRError.badResponse("preview: expected an object")
+        }
+        func int(_ v: Any?) -> Int? { (v as? Int) ?? (v as? Double).map { Int($0) } ?? (v as? String).flatMap { Int($0) } }
+        func str(_ o: [String: Any], _ keys: String...) -> String? {
+            keys.lazy.compactMap { o[$0] as? String }.first
+        }
+        var out = CRPreview(name: str(d, "name", "title") ?? "")
+        out.hardware = (d["hardware"] as? [Any] ?? []).compactMap { ($0 as? String) ?? (($0 as? [String: Any]).flatMap { str($0, "label", "name") }) }
+        out.groups = (d["groups"] as? [[String: Any]] ?? []).map { Group(name: str($0, "name", "label") ?? "", color: str($0, "color", "bg")) }
+        for (i, p) in (d["pages"] as? [[String: Any]] ?? []).enumerated() {
+            let buttons = (p["buttons"] as? [[String: Any]] ?? []).compactMap { b -> Button? in
+                guard let r = int(b["row"]), let c = int(b["column"] ?? b["col"]) else { return nil }
+                return Button(row: r, column: c, text: str(b, "text", "label") ?? "",
+                              color: str(b, "color", "bg", "bgcolor"), textColor: str(b, "textColor", "fg", "color_text"))
+            }
+            let rows = int(p["rows"]) ?? max(4, (buttons.map(\.row).max() ?? 0) + 1)
+            let cols = int(p["columns"] ?? p["cols"]) ?? max(8, (buttons.map(\.column).max() ?? 0) + 1)
+            out.pages.append(Page(number: int(p["number"] ?? p["page"]) ?? i + 1, name: str(p, "name", "title") ?? "",
+                                  rows: rows, columns: cols, buttons: buttons))
+        }
+        return out
+    }
+}
+
 enum CRError: Error, Equatable, CustomStringConvertible {
     case unreachable(String)
     case showLive
@@ -137,7 +197,17 @@ struct CREndpoints: Equatable, Sendable {
             base = url
         }
         let c = defaults.string(forKey: "nexus.companion.address")?.trimmingCharacters(in: .whitespaces) ?? ""
-        return CREndpoints(base: base, companion: c.isEmpty ? defaultCompanion : c)
+        let bare = hostPort(c)
+        return CREndpoints(base: base, companion: bare.isEmpty ? defaultCompanion : bare)
+    }
+
+    /// An address as host:port, whether typed with a scheme or path or not:
+    /// "http://172.20.114.36:8000/" -> "172.20.114.36:8000".
+    static func hostPort(_ s: String) -> String {
+        var t = s.trimmingCharacters(in: .whitespaces)
+        if let r = t.range(of: "://") { t = String(t[r.upperBound...]) }
+        if let slash = t.firstIndex(of: "/") { t = String(t[..<slash]) }
+        return t
     }
 
     var projectsURL: URL { base.appendingPathComponent("api/projects") }
@@ -181,6 +251,19 @@ struct CRClient: Sendable {
         let (status, body) = try await send(request)
         guard (200..<300).contains(status) else { throw CRError.refused(status, Self.text(body)) }
         return try CRProject.parseList(body)
+    }
+
+    /// The project's pages as CompanionRouting would send them. Sends nothing to Companion.
+    /// Throws `.refused(404, …)` when this CompanionRouting has no preview call.
+    func preview(path: String) async throws -> CRPreview {
+        var c = URLComponents(url: endpoints.base.appendingPathComponent("api/nexus/preview"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "path", value: path)]
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var request = URLRequest(url: c.url!, timeoutInterval: 10)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (status, body) = try await send(request)
+        guard (200..<300).contains(status) else { throw CRError.refused(status, Self.text(body)) }
+        return try CRPreview.parse(body)
     }
 
     /// What CompanionRouting answers when a load went in (200).

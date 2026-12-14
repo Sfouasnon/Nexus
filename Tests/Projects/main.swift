@@ -49,6 +49,10 @@ defaults.set("10.0.0.5:8080", forKey: "nexus.companionRouting.url")
 defaults.set("10.0.0.5:8001", forKey: "nexus.companion.address")
 ep = CREndpoints.from(defaults)
 check(ep.base.absoluteString == "http://10.0.0.5:8080" && ep.companionHost == "10.0.0.5" && ep.companionPort == 8001, "overrides, scheme added")
+defaults.set("http://172.20.114.36:8000/", forKey: "nexus.companion.address")
+ep = CREndpoints.from(defaults)
+check(ep.companion == "172.20.114.36:8000" && ep.companionHost == "172.20.114.36" && ep.companionPort == 8000,
+      "Companion address typed with http:// and a slash: \(ep.companion)")
 
 // MARK: Load as is (fake transport)
 
@@ -119,6 +123,12 @@ do {
     else { check(false, "unreachable: got \(error)") }
 }
 
+// MARK: Preview parsing
+
+let pv = try CRPreview.parse(Data(##"{"name":"X","hardware":[{"label":"ATEM 1"},"VideoHub 40x40"],"pages":[{"page":"2","buttons":[{"row":0,"col":9,"label":"Go","bg":"#ff0000"}]}]}"##.utf8))
+check(pv.hardware == ["ATEM 1", "VideoHub 40x40"] && pv.pages[0].number == 2 && pv.pages[0].columns == 10
+      && pv.pages[0].buttons[0].text == "Go" && pv.pages[0].buttons[0].color == "#ff0000", "preview takes alternate keys")
+
 // MARK: Links
 
 let linkURL = FileManager.default.temporaryDirectory.appendingPathComponent("cr-links-\(getpid()).json")
@@ -140,6 +150,13 @@ if let mock = ProcessInfo.processInfo.environment["CR_MOCK_URL"], let base = URL
     check(projects.first { $0.name == "broken" }?.readable == false, "mock unreadable row")
     let sent = try await client.loadAsIs(path: projects[1].path, isLive: { false })
     check(sent.name == "Azores Demo" && sent.backup != nil, "mock load as is: \(sent)")
+    do {
+        _ = try await client.preview(path: "/elsewhere.project.json")
+        check(false, "mock preview outside folder must refuse")
+    } catch { if case .refused(400, _)? = error as? CRError { check(true, "mock preview 400 outside folder") } else { check(false, "preview 400: \(error)") } }
+    let preview = try await client.preview(path: projects[0].path)
+    check(preview.name == "12 Camera Array" && preview.pages.count == 3 && preview.pages[0].columns == 8
+          && preview.pages[0].buttons.contains { $0.text == "A\nCams" && $0.color == "#F85353" }, "mock preview: \(preview.pages.first?.buttons.count ?? 0) buttons")
     func post(_ path: String, _ body: String) async throws {
         var r = URLRequest(url: base.appendingPathComponent(path))
         r.httpMethod = "POST"

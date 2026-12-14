@@ -55,6 +55,7 @@ struct CompanionProjectsSheet: View {
                     .font(.callout.weight(.medium)).foregroundStyle(.red)
             }
 
+            HStack(alignment: .top, spacing: 14) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(model.projects) { project in
@@ -69,6 +70,11 @@ struct CompanionProjectsSheet: View {
                 }
             }
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+            .frame(width: 400)
+
+            CRPreviewPanel(state: model.preview, selected: selected)
+            }
+            .onChange(of: selected?.path, initial: true) { model.loadPreview(selected) }
 
             status
 
@@ -90,9 +96,15 @@ struct CompanionProjectsSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 680, height: 540, alignment: .topLeading)
+        .frame(width: 1060, height: 600, alignment: .topLeading)
         .preferredColorScheme(.dark)
         .onAppear { model.clearPhase(); model.refresh() }
+        // Screenshot tests pass -nexus.test.crSelect <name> (launch-argument domain, never saved).
+        .onChange(of: model.projects) {
+            if selection == nil, let name = UserDefaults.standard.string(forKey: "nexus.test.crSelect") {
+                selection = model.projects.first { $0.name == name }?.path
+            }
+        }
         .confirmationDialog("Load \(selected?.name ?? "") as is?", isPresented: $confirmingLoad, titleVisibility: .visible) {
             Button("Send to Companion now", role: .destructive) {
                 if let selected { model.loadAsIs(selected) }
@@ -164,5 +176,133 @@ struct CompanionProjectsSheet: View {
                 editingAddresses = false
             }
         }
+    }
+}
+
+/// The selected project's pages as CompanionRouting would send them to Companion, so the
+/// tech can check what Load as is sends. Read only.
+struct CRPreviewPanel: View {
+    let state: CompanionProjects.PreviewState
+    let selected: CRProject?
+    @State private var pageIndex = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch state {
+            case .none:
+                Text(selected == nil ? "Pick a project to see its pages." : "")
+                    .font(.callout).foregroundStyle(.secondary)
+            case .loading:
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Asking CompanionRouting for the pages…") }
+                    .font(.callout)
+            case .unavailable(_, let why):
+                Label(why, systemImage: "eye.slash").font(.callout).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            case .ready(_, let preview):
+                ready(preview)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.12)))
+        .onChange(of: selected?.path) { pageIndex = 0 }
+        .accessibilityIdentifier("cr-preview")
+    }
+
+    @ViewBuilder private func ready(_ preview: CRPreview) -> some View {
+        Text(preview.name.isEmpty ? (selected?.name ?? "") : preview.name).font(.headline)
+        HStack(spacing: 6) {
+            let summary = preview.hardware + ["\(preview.pages.count) page\(preview.pages.count == 1 ? "" : "s")"]
+            Text(summary.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+            ForEach(Array(preview.groups.enumerated()), id: \.offset) { _, g in
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color(crHex: g.color) ?? .gray).frame(width: 9, height: 9)
+                    Text(g.name).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        if preview.pages.isEmpty {
+            Text("This project has no pages.").font(.callout).foregroundStyle(.secondary)
+        } else {
+            let index = min(pageIndex, preview.pages.count - 1)
+            let page = preview.pages[index]
+            CRPageGrid(page: page, labels: true)
+                .aspectRatio(CGFloat(page.columns) / CGFloat(page.rows), contentMode: .fit)
+            HStack {
+                Button { pageIndex = max(0, index - 1) } label: { Image(systemName: "chevron.left") }
+                    .disabled(index == 0)
+                Spacer()
+                Text("Page \(page.number)\(page.name.isEmpty ? "" : " · \(page.name)") (\(index + 1) of \(preview.pages.count))")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button { pageIndex = min(preview.pages.count - 1, index + 1) } label: { Image(systemName: "chevron.right") }
+                    .disabled(index == preview.pages.count - 1)
+            }
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
+                    ForEach(Array(preview.pages.enumerated()), id: \.offset) { i, p in
+                        Button { pageIndex = i } label: {
+                            VStack(spacing: 2) {
+                                CRPageGrid(page: p, labels: false)
+                                    .aspectRatio(CGFloat(p.columns) / CGFloat(p.rows), contentMode: .fit)
+                                Text("\(p.number)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .padding(3)
+                            .overlay(RoundedRectangle(cornerRadius: 5)
+                                .stroke(i == index ? Color.cyan : Color.white.opacity(0.15), lineWidth: i == index ? 2 : 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One Companion page as a grid of buttons.
+struct CRPageGrid: View {
+    let page: CRPreview.Page
+    let labels: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width / CGFloat(max(page.columns, 1))
+            let h = geo.size.height / CGFloat(max(page.rows, 1))
+            ZStack(alignment: .topLeading) {
+                Color.black
+                ForEach(Array(page.buttons.enumerated()), id: \.offset) { _, b in
+                    if b.row < page.rows, b.column < page.columns {
+                        let bg = Color(crHex: b.color) ?? Color(white: 0.12)
+                        ZStack {
+                            Rectangle().fill(bg)
+                            if labels {
+                                Text(b.text)
+                                    .font(.system(size: max(7, min(h * 0.3, 15))))
+                                    .foregroundStyle(Color(crHex: b.textColor) ?? .white)
+                                    .multilineTextAlignment(.center)
+                                    .minimumScaleFactor(0.4)
+                                    .padding(2)
+                            }
+                        }
+                        .frame(width: w - 1, height: h - 1)
+                        .offset(x: CGFloat(b.column) * w, y: CGFloat(b.row) * h)
+                        .help(b.text)
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
+extension Color {
+    /// "#rrggbb" or "rrggbb"; nil otherwise.
+    init?(crHex: String?) {
+        guard var s = crHex?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
     }
 }

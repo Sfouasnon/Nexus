@@ -29,21 +29,124 @@ final class RigStateModel {
         self.topologyDir = topologyDir ?? SurfaceController.topologyDir()
         appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         project = UserDefaults.standard.string(forKey: "nexus.rig.project") ?? ""
+        let seeded = Self.seedTopology(into: jsonDir)
+        if seeded > 0 { NexusLog.shared.info("Rig State: seeded \(seeded) Topology files into \(jsonDir.path)") }
         refreshProjects()
     }
 
     var jsonDir: URL { topologyDir.appendingPathComponent("json", isDirectory: true) }
 
+    /// Copies the Topology json bundled in the app (library, workstations, rigs, projects)
+    /// into `jsonDir`, file by file, skipping any file already there. A Mac with no Topology
+    /// folder (a new workstation) then has the library and the house projects. Returns how
+    /// many files it copied.
+    @discardableResult
+    static func seedTopology(into jsonDir: URL, from bundled: URL? = Bundle.main.resourceURL?
+        .appendingPathComponent("Topology/json", isDirectory: true)) -> Int {
+        guard let bundled else { return 0 }
+        let fm = FileManager.default
+        guard let walker = fm.enumerator(at: bundled, includingPropertiesForKeys: [.isDirectoryKey]) else { return 0 }
+        var copied = 0
+        for case let src as URL in walker {
+            guard (try? src.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true else { continue }
+            let rel = String(src.standardizedFileURL.path.dropFirst(bundled.standardizedFileURL.path.count + 1))
+            let dst = jsonDir.appendingPathComponent(rel)
+            guard !fm.fileExists(atPath: dst.path) else { continue }
+            do {
+                try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.copyItem(at: src, to: dst)
+                copied += 1
+            } catch {
+                NexusLog.shared.info("Rig State: couldn't seed \(rel): \(error.localizedDescription)")
+            }
+        }
+        return copied
+    }
+
+    /// A rig or project name as a file name: lower case, letters, digits and dashes.
+    static func slug(_ s: String) -> String {
+        let lowered = s.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
+        return String(lowered).split(separator: "-").joined(separator: "-")
+    }
+
+    /// With no project: writes a new rig named `name` from the open tabs (rigs/<name>.yaml
+    /// and its json mirror), a project that stands on it (projects/<name>), then reads the
+    /// rig through that project and captures the reading as the new rig's default.
+    func captureNewRig(named raw: String) {
+        let name = Self.slug(raw)
+        guard !name.isEmpty else { message = "Give the rig a name."; return }
+        let fm = FileManager.default
+        let rigJSON = jsonDir.appendingPathComponent("rigs/\(name).json")
+        let projJSON = jsonDir.appendingPathComponent("projects/\(name).json")
+        guard !fm.fileExists(atPath: rigJSON.path), !fm.fileExists(atPath: projJSON.path) else {
+            message = "A rig or project called \(name) already exists. Pick it in the list, or choose another name."
+            return
+        }
+        let devices = RigReader.rigDevices(workspace)
+        guard !devices.isEmpty else { message = "No hardware tabs are open, so there is no rig to capture."; return }
+
+        var rigDoc = OrderedMap<JSONValue>()
+        rigDoc["rig"] = .string(name)
+        rigDoc["label"] = .string(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        rigDoc["devices"] = .object(devices)
+        var projDoc = OrderedMap<JSONValue>()
+        projDoc["project"] = .string(name)
+        projDoc["label"] = .string("\(raw.trimmingCharacters(in: .whitespacesAndNewlines)) (rig only)")
+        projDoc["rig"] = .string(name)
+        let rigBody = JSONValue.object(rigDoc).serialized() + "\n"
+        let projBody = JSONValue.object(projDoc).serialized() + "\n"
+        let header = { (what: String) in
+            "# \(what) written by Nexus \(self.appVersion) (Rig State > Capture as New Rig) from its open tabs.\n"
+                + "# Models are guessed from the tab kind; wires, pins and destinations are not known yet.\n"
+                + "# JSON is valid YAML; topo.py tojson mirrors it.\n"
+        }
+        do {
+            for (url, body) in [(topologyDir.appendingPathComponent("rigs/\(name).yaml"), header("Rig") + rigBody),
+                                (topologyDir.appendingPathComponent("projects/\(name).yaml"), header("Project") + projBody),
+                                (rigJSON, rigBody), (projJSON, projBody)] {
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(body.utf8).write(to: url, options: .atomic)
+            }
+        } catch {
+            message = "Couldn't write the new rig: \(error.localizedDescription)"
+            return
+        }
+        NexusLog.shared.info("Rig State: wrote new rig \(name) with \(devices.count) devices")
+        refreshProjects()
+        project = name
+        read()
+        guard rig == name, reading != nil else {
+            message = "Wrote rig \(name), but couldn't read it: \(message ?? "unknown error")"
+            return
+        }
+        captureDefault()
+    }
+
     func refreshProjects() {
         let dir = jsonDir.appendingPathComponent("projects", isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         projects = files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
-        if !projects.contains(project), let first = projects.first { project = first }
+        if !project.isEmpty, !projects.contains(project) { project = projects.first ?? "" }
     }
 
-    /// Reads every mapped device and compares it with the project's target state.
+    /// Reads every mapped device and compares it with the project's target state. With no
+    /// project chosen (or none found in the Topology folder) it reads every open hardware tab
+    /// as it is, with nothing to compare against.
     func read() {
         message = nil
+        if project.isEmpty {
+            let topo = RigReader.openTabsTopology(workspace)
+            rig = nil
+            let r = RigReader(workspace: workspace).read(topo, by: "Nexus \(appVersion)")
+            reading = r
+            drift = ["No project chosen: this is the live rig as the open tabs hold it, with no target to compare against."]
+            issues = []
+            if projects.isEmpty {
+                message = "No Topology projects found in \(jsonDir.appendingPathComponent("projects").path), so only the open tabs were read."
+            }
+            NexusLog.shared.info("Rig State: read open tabs (\(topo.devices.count) devices, no project)")
+            return
+        }
         do {
             let topo = try TopologyLoader(root: jsonDir).project(project)
             rig = topo.rig
@@ -109,6 +212,7 @@ final class RigStateModel {
                 + "# (Rig State > Capture as Rig Default). JSON is valid YAML; topo.py tojson mirrors it.\n"
                 + "# The rig's own `default:` block and every show type and project override it.\n"
             try FileManager.default.createDirectory(at: json.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: yaml.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data((header + body).utf8).write(to: yaml, options: .atomic)
             try Data(body.utf8).write(to: json, options: .atomic)
             saveSnapshot(tag: "-captured")
@@ -122,7 +226,7 @@ final class RigStateModel {
 
     /// Plain text of the last reading, for --rig-report and the log.
     var reportText: String {
-        var lines = ["Rig State: \(project) (rig \(rig ?? "-"))", "", "Devices:"]
+        var lines = ["Rig State: \(project.isEmpty ? "no project" : project) (rig \(rig ?? "-"))", "", "Devices:"]
         lines += (reading?.mapping ?? []).map { "  " + $0 }
         lines += ["", "Drift:"] + drift
         if !issues.isEmpty { lines += ["", "Project issues:"] + issues.map { "  " + $0 } }
@@ -135,6 +239,8 @@ struct RigStateSheet: View {
     @Bindable var model: RigStateModel
     var onDone: () -> Void
     @State private var confirmCapture = false
+    @State private var askNewRig = false
+    @State private var newRigName = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -142,6 +248,7 @@ struct RigStateSheet: View {
                 Text("Rig State").font(.title2.bold())
                 Spacer()
                 Picker("Project", selection: $model.project) {
+                    Text("No project (open tabs only)").tag("")
                     ForEach(model.projects, id: \.self) { Text($0).tag($0) }
                 }
                 .frame(width: 280)
@@ -152,9 +259,15 @@ struct RigStateSheet: View {
             HStack {
                 Button("Read Rig") { model.read() }.keyboardShortcut("r")
                 Button("Save Snapshot") { model.saveSnapshot() }.disabled(model.reading == nil)
-                Button("Capture as Rig Default…") { confirmCapture = true }
-                    .disabled(model.reading == nil || model.rig == nil)
-                    .help("Write what was just read as this rig's house default")
+                if model.project.isEmpty {
+                    Button("Capture as New Rig…") { newRigName = ""; askNewRig = true }
+                        .disabled(model.reading == nil)
+                        .help("Make a rig from the open tabs and capture what was just read as its house default")
+                } else {
+                    Button("Capture as Rig Default…") { confirmCapture = true }
+                        .disabled(model.reading == nil || model.rig == nil)
+                        .help("Write what was just read as this rig's house default")
+                }
                 Spacer()
                 Button("Done", action: onDone).keyboardShortcut(.cancelAction)
             }
@@ -189,6 +302,14 @@ struct RigStateSheet: View {
                  + "It writes \(model.capturedYAML?.lastPathComponent ?? "the rig file") in the Topology folder and keeps the previous capture. "
                  + "Nothing is sent to any device."
                  + (offline.isEmpty ? "" : " Not read (offline or no tab): \(offline.joined(separator: ", ")), so they get no captured values."))
+        }
+        .alert("Capture as a new rig", isPresented: $askNewRig) {
+            TextField("Rig name", text: $newRigName)
+            Button("Cancel", role: .cancel) {}
+            Button("Capture") { model.captureNewRig(named: newRigName) }
+        } message: {
+            Text("Nexus writes a rig and a project with this name from the open tabs, reads the rig through them, "
+                 + "and captures the reading as the rig's house default. Nothing is sent to any device.")
         }
         .onAppear {
             model.refreshProjects()
