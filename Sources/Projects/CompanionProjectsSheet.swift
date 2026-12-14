@@ -26,6 +26,7 @@ struct CompanionProjectsSheet: View {
                 Spacer()
                 Button {
                     model.refresh()
+                    model.loadPreview(selected)
                 } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .disabled(model.listing)
                     .accessibilityIdentifier("cr-refresh")
