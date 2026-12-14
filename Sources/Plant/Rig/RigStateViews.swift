@@ -100,6 +100,7 @@ struct RigCablesView: View {
                                     }
                                 }
                                 .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             } label: {
                                 Text("\(group.title)  (\(rows.count))").font(.headline)
                             }
