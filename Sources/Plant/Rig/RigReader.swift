@@ -9,8 +9,9 @@ import Foundation
 /// windows are 0-based indices, and ATEM sources are Switcher SDK ids (input N = id N,
 /// internal sources from equipment.yaml, anything else is written `sdk:<id>`).
 ///
-/// ATEM input names are left out on purpose: Nexus never sets them (Nexus Space #4), so a
-/// captured default must not carry them.
+/// ATEM input names are read so Rig State can show what each cable lands on, but Nexus
+/// doesn't set them yet (Nexus Space #4): `RigStateModel.captureDefault` strips them, so a
+/// captured default never carries them and a reset never writes them.
 @MainActor
 struct RigReader {
     let workspace: Workspace
@@ -180,7 +181,9 @@ struct RigReader {
         let endpoint = bridge.endpointNames(0)
         for id in endpoint.keys.map(\.int64Value).sorted() {
             guard let name = endpoint[NSNumber(value: id)] else { continue }
-            if id > 8000, id <= 8000 + Int64(dev.spec.selectorCount) {
+            if id >= 1, id <= Int64(dev.spec.inputs ?? 999) {
+                names["\(dev.id).in\(id)"] = .string(name)
+            } else if id > 8000, id <= 8000 + Int64(dev.spec.selectorCount) {
                 names["\(dev.id).aux\(id - 8000)"] = .string(name)
             } else if id > 9000, id <= 9000 + Int64(dev.spec.compositeCount) {
                 names["\(dev.id).mv\(id - 9000)"] = .string(name)

@@ -15,8 +15,16 @@ final class RigStateModel {
     }
     private(set) var rig: String?
     private(set) var reading: RigReader.Reading?
+    /// The topology the last reading was taken through (open tabs only when no project).
+    private(set) var topology: Topology?
+    /// Cables someone ticked as traced, by `RigMap.Cable.id`, kept per rig.
+    private(set) var traced: Set<String> = []
     private(set) var drift: [String] = []
     private(set) var issues: [String] = []
+    /// The tab the sheet shows; remembered (`-nexus.rig.tab Cables` on the command line picks one).
+    var tab: RigTab = RigTab(rawValue: UserDefaults.standard.string(forKey: "nexus.rig.tab") ?? "") ?? .devices {
+        didSet { UserDefaults.standard.set(tab.rawValue, forKey: "nexus.rig.tab") }
+    }
     /// Last outcome to show under the buttons: an error, or where a file went.
     private(set) var message: String?
 
@@ -136,7 +144,9 @@ final class RigStateModel {
         message = nil
         if project.isEmpty {
             let topo = RigReader.openTabsTopology(workspace)
+            topology = topo
             rig = nil
+            loadTraced()
             let r = RigReader(workspace: workspace).read(topo, by: "Nexus \(appVersion)")
             reading = r
             drift = ["No project chosen: this is the live rig as the open tabs hold it, with no target to compare against."]
@@ -149,7 +159,9 @@ final class RigStateModel {
         }
         do {
             let topo = try TopologyLoader(root: jsonDir).project(project)
+            topology = topo
             rig = topo.rig
+            loadTraced()
             let r = RigReader(workspace: workspace).read(topo, by: "Nexus \(appVersion)")
             reading = r
             drift = topo.driftLines(snapshot: r.snapshot)
@@ -157,6 +169,7 @@ final class RigStateModel {
             NexusLog.shared.info("Rig State: read \(project): \(drift.first ?? "")")
         } catch {
             reading = nil
+            topology = nil
             drift = []
             issues = []
             message = "Couldn't load \(project): \(error)"
@@ -207,7 +220,8 @@ final class RigStateModel {
                 let keep = Self.snapshotsDir.appendingPathComponent("\(rig)-captured-before-\(Self.stamp()).json")
                 try FileManager.default.copyItem(at: json, to: keep)
             }
-            let body = reading.snapshot.serialized() + "\n"
+            let body = (topology.map { RigMap.withoutATEMInputNames(reading.snapshot, topo: $0) } ?? reading.snapshot)
+                .serialized() + "\n"
             let header = "# Captured rig default for \(rig): a rig-snapshot/1 document written by Nexus\n"
                 + "# (Rig State > Capture as Rig Default). JSON is valid YAML; topo.py tojson mirrors it.\n"
                 + "# The rig's own `default:` block and every show type and project override it.\n"
@@ -224,12 +238,89 @@ final class RigStateModel {
         }
     }
 
+    /// The last reading laid over its topology, for the Devices, Signal flow and Cables tabs.
+    var map: RigMap? {
+        guard let reading, let topology else { return nil }
+        return RigMap(topo: topology, snapshot: reading.snapshot, compare: !project.isEmpty)
+    }
+
+    private var tracedFile: URL {
+        let dir = SurfaceController.supportDir.appendingPathComponent("traced", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("\(rig ?? "open-tabs").json")
+    }
+
+    private func loadTraced() {
+        let list = (try? Data(contentsOf: tracedFile)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] }
+        traced = Set(list ?? [])
+    }
+
+    /// Ticks or unticks a cable as traced on the rig. Kept in Application Support, per rig.
+    func toggleTraced(_ id: String) {
+        if traced.contains(id) { traced.remove(id) } else { traced.insert(id) }
+        if let data = try? JSONSerialization.data(withJSONObject: traced.sorted(), options: [.prettyPrinted]) {
+            try? data.write(to: tracedFile, options: .atomic)
+        }
+    }
+
+    /// Adds cables to the rig file (rigs/<rig>.yaml and its json mirror), then reads again.
+    /// Only for a rig Nexus wrote itself (Capture as New Rig: JSON under a comment header);
+    /// a hand-written rig file is left alone and the message says where to add them.
+    func addCables(_ cables: [(src: String, dst: String, evidence: String)]) {
+        editRigWires { wires in
+            let added = RigFile.add(cables, to: &wires)
+            return "Added \(added) cable\(added == 1 ? "" : "s") to the rig file"
+        }
+    }
+
+    /// Takes one cable out of the rig file Nexus wrote, then reads again.
+    func removeCable(src: String, dst: String) {
+        editRigWires { wires in
+            RigFile.remove(src: src, dst: dst, from: &wires) ? "Removed the cable from the rig file"
+                : "That cable isn't in the rig file (it comes from the project or workstation)"
+        }
+    }
+
+    /// True when Nexus can add cables to this rig's file itself.
+    var canEditRigWires: Bool {
+        rig.flatMap { RigFile.read(topologyDir.appendingPathComponent("rigs/\($0).yaml")) } != nil
+    }
+
+    private func editRigWires(_ change: (inout [JSONValue]) -> String) {
+        guard let rig else { message = "Pick a project first: cables belong to its rig."; return }
+        let json = jsonDir.appendingPathComponent("rigs/\(rig).json")
+        if FileManager.default.fileExists(atPath: json.path) {
+            let keep = Self.snapshotsDir.appendingPathComponent("\(rig)-rig-before-\(Self.stamp()).json")
+            try? FileManager.default.copyItem(at: json, to: keep)
+        }
+        let outcome: String
+        do {
+            guard let o = try RigFile.edit(yaml: topologyDir.appendingPathComponent("rigs/\(rig).yaml"), json: json, change) else {
+                message = "rigs/\(rig).yaml is a hand-written rig file, so Nexus won't rewrite it. Add the cables under `wires:` there."
+                return
+            }
+            outcome = o
+        } catch {
+            message = "Couldn't write the rig file: \(error.localizedDescription)"
+            return
+        }
+        NexusLog.shared.info("Rig State: \(outcome) (\(rig))")
+        let keepTab = tab
+        read()
+        tab = keepTab
+        message = outcome + ": rigs/\(rig).yaml. Nothing was sent to any device."
+    }
+
     /// Plain text of the last reading, for --rig-report and the log.
     var reportText: String {
         var lines = ["Rig State: \(project.isEmpty ? "no project" : project) (rig \(rig ?? "-"))", "", "Devices:"]
         lines += (reading?.mapping ?? []).map { "  " + $0 }
         lines += ["", "Drift:"] + drift
         if !issues.isEmpty { lines += ["", "Project issues:"] + issues.map { "  " + $0 } }
+        if let map {
+            lines += ["", "Cables:"] + map.cableReport.map { "  " + $0 }
+            lines += ["", "Signals across devices:"] + map.chainReport.map { "  " + $0 }
+        }
         if let reading { lines += ["", "Snapshot:", reading.snapshot.serialized()] }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -272,27 +363,62 @@ struct RigStateSheet: View {
                 Button("Done", action: onDone).keyboardShortcut(.cancelAction)
             }
             if let message = model.message { Text(message).font(.callout).textSelection(.enabled) }
-            if let reading = model.reading {
-                DisclosureGroup("Devices (\(reading.mapping.count))") {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(reading.mapping.enumerated()), id: \.offset) { Text($0.element) }
+            Picker("View", selection: $model.tab) {
+                ForEach(RigTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 520)
+            Group {
+                switch model.tab {
+                case .devices, .flow, .cables:
+                    if let map = model.map {
+                        switch model.tab {
+                        case .devices: RigDevicesView(map: map)
+                        case .flow: RigFlowView(map: map)
+                        default: RigCablesView(map: map, model: model)
+                        }
+                    } else {
+                        Text("Read the rig to see it here.").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                case .drift:
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let reading = model.reading {
+                                DisclosureGroup("Devices (\(reading.mapping.count))") {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        ForEach(Array(reading.mapping.enumerated()), id: \.offset) { Text($0.element) }
+                                    }
+                                    .font(.system(.caption, design: .monospaced))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            Text((model.drift + (model.issues.isEmpty ? [] : [""] + model.issues)).joined(separator: "\n"))
+                                .font(.system(.body, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("rig-drift")
+                        }
+                        .padding(8)
+                    }
+                    .background(Color.black.opacity(0.25))
+                case .json:
+                    ScrollView {
+                        Text(model.reading?.snapshot.serialized() ?? "Read the rig first.")
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .background(Color.black.opacity(0.25))
                 }
             }
-            ScrollView {
-                Text((model.drift + (model.issues.isEmpty ? [] : [""] + model.issues)).joined(separator: "\n"))
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            }
-            .background(Color.black.opacity(0.25))
-            .accessibilityIdentifier("rig-drift")
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(20)
-        .frame(minWidth: 820, minHeight: 560)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 1100, idealWidth: 1280, minHeight: 720, idealHeight: 820)
         .alert("Capture as the default for \(model.rig ?? "this rig")?", isPresented: $confirmCapture) {
             Button("Cancel", role: .cancel) {}
             Button("Capture") { model.captureDefault() }
