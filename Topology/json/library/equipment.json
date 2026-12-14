@@ -77,6 +77,40 @@
       "transform": "downconvert_1080",
       "pairs": 1
     },
+    "decimator.12g-cross": {
+      "vendor": "Decimator Design",
+      "behaviour": "transform",
+      "transform": "downconvert_1080",
+      "pairs": 1,
+      "control": {
+        "level": "inventory",
+        "transport": "usb",
+        "vendor_app": "Decimator USB Control Panel"
+      },
+      "notes": "Scaler, SDI/HDMI output source, reference and genlock are set on the unit."
+    },
+    "aja.hi5-12g": {
+      "vendor": "AJA",
+      "behaviour": "passthru",
+      "pairs": 1,
+      "control": {
+        "level": "inventory",
+        "transport": "usb",
+        "vendor_app": "AJA Mini-Config"
+      }
+    },
+    "tvlogic.is-mini-4k": {
+      "vendor": "TVLogic",
+      "behaviour": "transform",
+      "transform": "lut",
+      "pairs": 1,
+      "control": {
+        "level": "inventory",
+        "transport": "usb",
+        "vendor_app": "WonderLookPro"
+      },
+      "notes": "USB or Gigabit LAN, never both at once."
+    },
     "sdi.da.1x4": {
       "behaviour": "passthru",
       "fanout": 4
