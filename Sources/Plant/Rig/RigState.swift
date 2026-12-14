@@ -38,12 +38,27 @@ final class RigStateModel {
         let dir = jsonDir.appendingPathComponent("projects", isDirectory: true)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         projects = files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
-        if !projects.contains(project), let first = projects.first { project = first }
+        if !project.isEmpty, !projects.contains(project) { project = projects.first ?? "" }
     }
 
-    /// Reads every mapped device and compares it with the project's target state.
+    /// Reads every mapped device and compares it with the project's target state. With no
+    /// project chosen (or none found in the Topology folder) it reads every open hardware tab
+    /// as it is, with nothing to compare against.
     func read() {
         message = nil
+        if project.isEmpty {
+            let topo = RigReader.openTabsTopology(workspace)
+            rig = nil
+            let r = RigReader(workspace: workspace).read(topo, by: "Nexus \(appVersion)")
+            reading = r
+            drift = ["No project chosen: this is the live rig as the open tabs hold it, with no target to compare against."]
+            issues = []
+            if projects.isEmpty {
+                message = "No Topology projects found in \(jsonDir.appendingPathComponent("projects").path), so only the open tabs were read."
+            }
+            NexusLog.shared.info("Rig State: read open tabs (\(topo.devices.count) devices, no project)")
+            return
+        }
         do {
             let topo = try TopologyLoader(root: jsonDir).project(project)
             rig = topo.rig
@@ -122,7 +137,7 @@ final class RigStateModel {
 
     /// Plain text of the last reading, for --rig-report and the log.
     var reportText: String {
-        var lines = ["Rig State: \(project) (rig \(rig ?? "-"))", "", "Devices:"]
+        var lines = ["Rig State: \(project.isEmpty ? "no project" : project) (rig \(rig ?? "-"))", "", "Devices:"]
         lines += (reading?.mapping ?? []).map { "  " + $0 }
         lines += ["", "Drift:"] + drift
         if !issues.isEmpty { lines += ["", "Project issues:"] + issues.map { "  " + $0 } }
@@ -142,6 +157,7 @@ struct RigStateSheet: View {
                 Text("Rig State").font(.title2.bold())
                 Spacer()
                 Picker("Project", selection: $model.project) {
+                    Text("No project (open tabs only)").tag("")
                     ForEach(model.projects, id: \.self) { Text($0).tag($0) }
                 }
                 .frame(width: 280)

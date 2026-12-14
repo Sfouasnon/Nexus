@@ -74,6 +74,36 @@ struct RigReader {
         return Reading(snapshot: .object(snap), mapping: mapping, offline: offline)
     }
 
+    /// A project-less topology with one device per open hardware tab, so Read Rig works with
+    /// no Topology project: ATEMs atem1..., Videohubs vh1..., HyperDecks deck1..., each at its
+    /// tab's address. The specs carry only what the reader needs (driver, aux and multiview
+    /// counts), so ATEM sources are written as `sdk:<id>`.
+    static func openTabsTopology(_ workspace: Workspace) -> Topology {
+        var topo = Topology(project: "")
+        func add(_ id: String, _ label: String, _ host: String, _ spec: OrderedMap<JSONValue>) {
+            topo.devices[id] = TopoDevice(id: id, model: "", spec: EquipmentSpec(spec), label: label,
+                                          host: host.isEmpty ? nil : host, look: nil)
+        }
+        for (n, tab) in workspace.atems.enumerated() {
+            var spec = OrderedMap<JSONValue>()
+            spec["driver"] = .string("atem")
+            var sel = OrderedMap<JSONValue>(); sel["count"] = .int(Int(tab.bridge.auxCount(0)))
+            var comp = OrderedMap<JSONValue>(); comp["count"] = .int(tab.bridge.multiviewStates(0).count)
+            spec["selectors"] = .object(sel)
+            spec["composites"] = .object(comp)
+            add("atem\(n + 1)", tab.displayName, tab.bridge.switcherAddress(0), spec)
+        }
+        for (n, tab) in workspace.routers.enumerated() {
+            var spec = OrderedMap<JSONValue>(); spec["driver"] = .string("videohub")
+            add("vh\(n + 1)", tab.displayName, tab.store.host, spec)
+        }
+        for (n, tab) in workspace.hyperdecks.enumerated() {
+            var spec = OrderedMap<JSONValue>(); spec["driver"] = .string("hyperdeck")
+            add("deck\(n + 1)", tab.name, tab.host, spec)
+        }
+        return topo
+    }
+
     /// Project device -> (tab, how it was matched), or nil when no tab is left for it.
     /// Same rule as the Stream Deck v2 surface: a tab whose address equals the device's
     /// `host` first, then the Nth unused tab of that kind.
