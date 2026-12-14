@@ -137,7 +137,17 @@ struct CREndpoints: Equatable, Sendable {
             base = url
         }
         let c = defaults.string(forKey: "nexus.companion.address")?.trimmingCharacters(in: .whitespaces) ?? ""
-        return CREndpoints(base: base, companion: c.isEmpty ? defaultCompanion : c)
+        let bare = hostPort(c)
+        return CREndpoints(base: base, companion: bare.isEmpty ? defaultCompanion : bare)
+    }
+
+    /// An address as host:port, whether typed with a scheme or path or not:
+    /// "http://172.20.114.36:8000/" -> "172.20.114.36:8000".
+    static func hostPort(_ s: String) -> String {
+        var t = s.trimmingCharacters(in: .whitespaces)
+        if let r = t.range(of: "://") { t = String(t[r.upperBound...]) }
+        if let slash = t.firstIndex(of: "/") { t = String(t[..<slash]) }
+        return t
     }
 
     var projectsURL: URL { base.appendingPathComponent("api/projects") }

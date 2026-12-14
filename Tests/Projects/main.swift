@@ -49,6 +49,10 @@ defaults.set("10.0.0.5:8080", forKey: "nexus.companionRouting.url")
 defaults.set("10.0.0.5:8001", forKey: "nexus.companion.address")
 ep = CREndpoints.from(defaults)
 check(ep.base.absoluteString == "http://10.0.0.5:8080" && ep.companionHost == "10.0.0.5" && ep.companionPort == 8001, "overrides, scheme added")
+defaults.set("http://172.20.114.36:8000/", forKey: "nexus.companion.address")
+ep = CREndpoints.from(defaults)
+check(ep.companion == "172.20.114.36:8000" && ep.companionHost == "172.20.114.36" && ep.companionPort == 8000,
+      "Companion address typed with http:// and a slash: \(ep.companion)")
 
 // MARK: Load as is (fake transport)
 
