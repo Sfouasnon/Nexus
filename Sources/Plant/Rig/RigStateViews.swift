@@ -228,7 +228,7 @@ struct RigFlowView: View {
 
     var body: some View {
         let all = map.chains
-        let anyAcross = all.contains(\.crossesDevices)
+        let anyAcross = all.contains { $0.crossesDevices }
         let chains = all.filter { !acrossOnly || !anyAcross || $0.crossesDevices }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
