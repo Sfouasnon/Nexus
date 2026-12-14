@@ -159,6 +159,8 @@ final class CompanionProjects {
                 next = .ready(path, try await client.preview(path: path))
             } catch CRError.refused(404, _) {
                 next = .unavailable(path, "This CompanionRouting doesn't offer a preview yet. Open in CompanionRouting shows the pages there.")
+            } catch CRError.refused(400, let why) {
+                next = .unavailable(path, "CompanionRouting couldn't preview this project: \(why)")
             } catch {
                 next = .unavailable(path, "No preview: \(error)")
             }

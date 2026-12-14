@@ -94,13 +94,14 @@ struct CRProject: Equatable, Identifiable, Sendable {
 
 /// What a project will put on Companion, as CompanionRouting renders it: the pages of
 /// buttons, for checking before Load as is. From GET /api/nexus/preview?path=<path>
-/// (proposed to CompanionRouting, board #21):
+/// (CompanionRouting PR #210, board #21 msg 129):
 ///
 ///     {name, hardware: ["VideoHub 40x40", "ATEM 1"], groups: [{name, color}],
 ///      pages: [{number, name, rows, columns,
 ///               buttons: [{row, column, text, color, textColor}]}]}
 ///
-/// Rows and columns are 0-based; colors are "#rrggbb". Unknown keys are ignored.
+/// Rows and columns are 0-based; colors are "#RRGGBB"; text lines are joined by "\n".
+/// A bad or missing path answers 400; a CompanionRouting without the call answers 404.
 struct CRPreview: Equatable, Sendable {
     struct Button: Equatable, Sendable {
         var row: Int

@@ -150,9 +150,13 @@ if let mock = ProcessInfo.processInfo.environment["CR_MOCK_URL"], let base = URL
     check(projects.first { $0.name == "broken" }?.readable == false, "mock unreadable row")
     let sent = try await client.loadAsIs(path: projects[1].path, isLive: { false })
     check(sent.name == "Azores Demo" && sent.backup != nil, "mock load as is: \(sent)")
+    do {
+        _ = try await client.preview(path: "/elsewhere.project.json")
+        check(false, "mock preview outside folder must refuse")
+    } catch { if case .refused(400, _)? = error as? CRError { check(true, "mock preview 400 outside folder") } else { check(false, "preview 400: \(error)") } }
     let preview = try await client.preview(path: projects[0].path)
     check(preview.name == "12 Camera Array" && preview.pages.count == 3 && preview.pages[0].columns == 8
-          && preview.pages[0].buttons.contains { $0.text == "A Cams" && $0.color == "#d9605a" }, "mock preview: \(preview.pages.first?.buttons.count ?? 0) buttons")
+          && preview.pages[0].buttons.contains { $0.text == "A\nCams" && $0.color == "#F85353" }, "mock preview: \(preview.pages.first?.buttons.count ?? 0) buttons")
     func post(_ path: String, _ body: String) async throws {
         var r = URLRequest(url: base.appendingPathComponent(path))
         r.httpMethod = "POST"

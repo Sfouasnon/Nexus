@@ -6,7 +6,7 @@ Speaks the three calls Nexus uses, as CompanionRouting main 953a7a7 (PR #206) an
 
   GET  /api/projects     {projects: [{path, file, name, named, readable, steps, updatedAt, bytes, openAs}], dir}
   GET  /?open=<path>     an HTML page naming the project (CR opens it on Layout)
-  GET  /api/nexus/preview?path=  pages of buttons (proposed to CR, not in 953a7a7)
+  GET  /api/nexus/preview?path=  pages of buttons (CR PR #210)
   POST /api/nexus/load   {path, host, port} -> 200 {ok, version, page, backup, ...}
                          409 live, 400 not in folder / bad body, 403 browser Origin,
                          502 {error, step} when told to fail
@@ -83,12 +83,12 @@ class Handler(BaseHTTPRequestHandler):
             p = self.find(parse_qs(url.query).get("path", [""])[0])
             if not p or not p["readable"]:
                 return self.reply(400, {"error": "not a readable build in the projects folder"})
-            colors = {"A": "#d9605a", "B": "#8fb0f0", "C": "#f4ec5a"}
+            colors = {"A": "#F85353", "B": "#8FB0F0", "C": "#F4EC5A"}
             pages = []
             for n in range(1, 4):
                 buttons = [{"row": 0, "column": 0, "text": "UP", "color": "#000000", "textColor": "#ffffff"},
                            {"row": 1, "column": 0, "text": f"Page {n}", "color": "#888888", "textColor": "#ffffff"}]
-                buttons += [{"row": 0, "column": i + 1, "text": f"{k} Cams", "color": c, "textColor": "#000000"}
+                buttons += [{"row": 0, "column": i + 1, "text": f"{k}\nCams", "color": c, "textColor": "#000000"}
                             for i, (k, c) in enumerate(colors.items())]
                 pages.append({"number": n, "name": f"Page {n}", "rows": 4, "columns": 8, "buttons": buttons})
             return self.reply(200, {"name": p["name"], "hardware": ["VideoHub 40x40", "ATEM 1", "ATEM 2"],
