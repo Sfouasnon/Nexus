@@ -1,0 +1,229 @@
+{
+  "project": "hercules-52",
+  "label": "Hercules 4D Volumetric Capture -- 52 cameras, recabled stage (PLANNED)",
+  "rig": "hercules-stage-52",
+  "cameras": {
+    "count": 52,
+    "model": "red.komodo-x",
+    "id": "kx{n:02}",
+    "name": "{bank}{pos} Cam",
+    "bank_size": 4,
+    "group": "array",
+    "wiring": [
+      {
+        "range": [
+          1,
+          28
+        ],
+        "to": "atem1",
+        "first_input": 1,
+        "evidence": "planned"
+      },
+      {
+        "range": [
+          29,
+          52
+        ],
+        "to": "atem2",
+        "first_input": 1,
+        "evidence": "planned"
+      }
+    ]
+  },
+  "sources": {
+    "wit1": {
+      "model": "generic.witcam",
+      "name": "Witcam 1",
+      "group": "witcams"
+    },
+    "wit2": {
+      "model": "generic.witcam",
+      "name": "Witcam 2",
+      "group": "witcams"
+    },
+    "wit3": {
+      "model": "generic.witcam",
+      "name": "Witcam 3",
+      "group": "witcams"
+    },
+    "wit4": {
+      "model": "generic.witcam",
+      "name": "Witcam 4",
+      "group": "witcams"
+    }
+  },
+  "wires": [
+    {
+      "from": "wit1.out1",
+      "to": "atem2.in29",
+      "evidence": "planned"
+    },
+    {
+      "from": "wit2.out1",
+      "to": "atem2.in30",
+      "evidence": "planned"
+    },
+    {
+      "from": "wit3.out1",
+      "to": "atem2.in31",
+      "evidence": "planned"
+    },
+    {
+      "from": "wit4.out1",
+      "to": "atem2.in32",
+      "evidence": "planned"
+    }
+  ],
+  "composites": {
+    "atem1.mv1": {
+      "name": "ATEM1 Multi 1",
+      "group": "multiviews"
+    },
+    "atem1.mv2": {
+      "name": "ATEM1 Multi 2",
+      "group": "multiviews"
+    },
+    "atem2.mv1": {
+      "name": "ATEM2 Multi 1",
+      "group": "multiviews"
+    },
+    "atem2.mv2": {
+      "name": "ATEM2 Multi 2",
+      "group": "multiviews"
+    }
+  },
+  "internal_sources": {
+    "atem1": [
+      "program",
+      "clean1"
+    ],
+    "atem2": [
+      "program",
+      "clean1"
+    ]
+  },
+  "views": {
+    "smartcart_main": {
+      "destination": "cart.vh.out2",
+      "label": "Smart Cart",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams",
+        "feeds"
+      ]
+    },
+    "addl_1": {
+      "destination": "cart.vh.out8",
+      "label": "Add'l 1",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams",
+        "feeds"
+      ]
+    },
+    "addl_2": {
+      "destination": "cart.vh.out9",
+      "label": "Add'l 2",
+      "groups": [
+        "array",
+        "multiviews",
+        "witcams",
+        "feeds"
+      ]
+    }
+  },
+  "state": {
+    "multiviews": {
+      "atem1.mv1": {
+        "layout": 15,
+        "windows": [
+          "kx01",
+          "kx02",
+          "kx03",
+          "kx04",
+          "kx05",
+          "kx06",
+          "kx07",
+          "kx08",
+          "kx09",
+          "kx10",
+          "kx11",
+          "kx12",
+          "kx13",
+          "kx14",
+          "kx15",
+          "kx16"
+        ]
+      },
+      "atem1.mv2": {
+        "layout": 15,
+        "windows": [
+          "kx17",
+          "kx18",
+          "kx19",
+          "kx20",
+          "kx21",
+          "kx22",
+          "kx23",
+          "kx24",
+          "kx25",
+          "kx26",
+          "kx27",
+          "kx28"
+        ]
+      },
+      "atem2.mv1": {
+        "layout": 15,
+        "windows": [
+          "kx29",
+          "kx30",
+          "kx31",
+          "kx32",
+          "kx33",
+          "kx34",
+          "kx35",
+          "kx36",
+          "kx37",
+          "kx38",
+          "kx39",
+          "kx40",
+          "kx41",
+          "kx42",
+          "kx43",
+          "kx44"
+        ]
+      },
+      "atem2.mv2": {
+        "layout": 15,
+        "windows": [
+          "kx45",
+          "kx46",
+          "kx47",
+          "kx48",
+          "kx49",
+          "kx50",
+          "kx51",
+          "kx52",
+          "wit1",
+          "wit2",
+          "wit3",
+          "wit4"
+        ]
+      }
+    },
+    "routes": {
+      "hd1.in1": "atem1.clean1",
+      "hd2.in1": "atem2.clean1"
+    },
+    "decks": {
+      "hd1": {
+        "record_prefix": "Hyperdeck1_Hercules_{date}_"
+      },
+      "hd2": {
+        "record_prefix": "Hyperdeck2_Hercules_{date}_"
+      }
+    }
+  }
+}

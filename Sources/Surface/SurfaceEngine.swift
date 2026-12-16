@@ -123,7 +123,10 @@ final class SurfaceEngine {
 
     /// Handles one client message. Returns the ack to send back, or nil for a message that
     /// gets none (unknown types are ignored, per the spec).
-    func handle(_ msg: [String: Any], surface: String? = nil) -> [String: Any]? {
+    /// `reply` carries later messages for the same client: the `routed` report of a route
+    /// sent with `await: "confirmed"`. The server passes one per connection.
+    func handle(_ msg: [String: Any], surface: String? = nil,
+                reply: (([String: Any]) -> Void)? = nil) -> [String: Any]? {
         guard let type = msg["type"] as? String else { return nil }
         let id = msg["id"].map { "\($0)" } ?? ""
         func ack(_ refusal: [String: Any]? = nil, _ extra: [String: Any] = [:]) -> [String: Any] {
@@ -146,8 +149,27 @@ final class SurfaceEngine {
 
         switch type {
         case "route":
-            guard let source = msg["source"] as? String, let dest = msg["destination"] as? String else {
+            guard let dest = msg["destination"] as? String else {
                 return invalid("route needs source and destination strings")
+            }
+            // A camera may be named by its camera number (ShowConsole's stable key) instead of
+            // its source id; Nexus Space #3 and #25.
+            let source: String
+            if let s = msg["source"] as? String {
+                source = s
+            } else if let n = msg["camera"] as? Int {
+                guard let id = cameraSource(n) else {
+                    return ack(Self.refusal("unknown", "no camera \(n) in this project"))
+                }
+                source = id
+            } else {
+                return invalid("route needs source and destination strings")
+            }
+            let awaitConfirmed: Bool
+            switch msg["await"] {
+            case nil: awaitConfirmed = false
+            case let a as String where a == "confirmed": awaitConfirmed = true
+            default: return invalid("await must be \"confirmed\" or absent")
             }
             guard let looks = Self.looks(msg["looks"]) else { return invalid("looks must be a list of strings") }
             let steal = msg["steal"] as? Bool ?? false
@@ -157,7 +179,19 @@ final class SurfaceEngine {
                      "destination": dest, "steal": steal, "ok": false, "refusal": refusal])
                 return ack(refusal)
             }
-            let routeID = execute(plan!, surface: surface)
+            var done: ((ExecutionResult, String) -> Void)? = nil
+            if awaitConfirmed, let reply {
+                done = { [weak self] result, routeID in
+                    guard let self, let topo = self.topo else { return }
+                    var m: [String: Any] = ["type": "routed", "id": id, "routeID": routeID, "ok": result.ok,
+                                            "hops": result.hops.map { h -> [String: Any] in
+                                                ["command": h.command.describe(in: topo), "confirmed": h.confirmed, "ms": h.ms]
+                                            }]
+                    if let f = result.failure { m["failure"] = f }
+                    reply(m)
+                }
+            }
+            let routeID = execute(plan!, surface: surface, done: done)
             changed()
             return ack(nil, ["routeID": routeID])
 
@@ -244,7 +278,8 @@ final class SurfaceEngine {
 
     /// Reserves the plan's resources now (commit), runs it, and confirms from readback.
     @discardableResult
-    func execute(_ plan: RoutePlan, surface: String?) -> String {
+    func execute(_ plan: RoutePlan, surface: String?,
+                 done: ((ExecutionResult, String) -> Void)? = nil) -> String {
         guard let topo else { return "" }
         let dest = plan.destination
         state.commit(plan, in: topo)
@@ -271,8 +306,14 @@ final class SurfaceEngine {
                           ["command": h.command.describe(in: topo), "confirmed": h.confirmed, "ms": h.ms]
                       }])
             self.changed()
+            done?(result, routeID)
         }
         return routeID
+    }
+
+    /// The source id of array camera number `n`, or nil.
+    func cameraSource(_ n: Int) -> String? {
+        topo?.sources.entries.first { $0.value.n == n }?.key
     }
 
     /// Drops a destination's route and frees what only it used.
@@ -396,7 +437,11 @@ final class SurfaceEngine {
                 "online": true,
                 "live": live,
                 "liveSince": liveSince.map { Self.iso($0) } as Any,
-                "sources": topo.sources.entries.map { e -> [String: Any] in ["id": e.key, "name": e.value.name, "group": e.value.group] },
+                "sources": topo.sources.entries.map { e -> [String: Any] in
+                    var s: [String: Any] = ["id": e.key, "name": e.value.name, "group": e.value.group]
+                    if let n = e.value.n { s["cameraNumber"] = n }
+                    return s
+                },
                 "groups": groups,
                 "destinations": dests,
                 "views": views,

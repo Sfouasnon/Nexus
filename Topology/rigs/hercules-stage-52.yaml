@@ -1,0 +1,78 @@
+# Hercules stage, RECABLED for a 52-camera array (PLANNED, nothing here is built).
+# Proposal: https://claude.ai/artifact/9reCfp8HXouEJci5DCvapE (Nexus Space #25).
+#
+# The two Constellation 8Ks are a balanced, cross-tied pair: the array splits on a bank
+# boundary (ATEM 1 banks A-G, ATEM 2 banks H-M), each switcher sends 4 ties to the other,
+# and the cart's 11 return inputs are shared 6 + 5. Any camera reaches any cart monitor
+# through at most one tie. Ties are NOT pinned: the resolver hands them out per route.
+# Ceiling without new cables: 56 cameras (ATEM 2 in 25-28); 60 if ATEM 1's spares take cameras.
+#
+# Differences from hercules-stage.yaml:
+#   - cameras 29-36 move from ATEM 1 to ATEM 2 (the project's wiring rules say where)
+#   - ATEM 1 aux 20-23 feed ATEM 2 in 33-36 (was in 5-8, pinned to ATEM 1's multiviews)
+#   - new: ATEM 2 aux 20-23 feed ATEM 1 in 33-36
+#   - ATEM 2 loops its own multiviews into in 37-40
+#   - returns: ATEM 1 aux 1-6 -> cart in 30-35, ATEM 2 aux 1-5 -> cart in 36-40 (was 8 + 3)
+# Tie latency and sync through a second ATEM are unmeasured: test before recabling.
+rig: hercules-stage-52
+label: Hercules stage, 52-camera recable (PLANNED)
+
+workstations:
+  cart: {use: smartcart-40.technoprops, host: 172.20.114.84, evidence: confirmed}
+
+devices:
+  atem1: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.187, label: ATEM 1}
+  atem2: {model: bmd.atem.constellation.8k.uhd, host: 172.20.114.188, label: ATEM 2}
+  hd1:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.184, label: HyperDeck 1}
+  hd2:   {model: bmd.hyperdeck.extreme.8k, host: 172.20.114.185, label: HyperDeck 2}
+
+wires:
+  # Each switcher loops its own multiviews into inputs 37-40.
+  - {from: atem1.mv1, to: atem1.in37, evidence: diagram}
+  - {from: atem1.mv2, to: atem1.in38, evidence: diagram}
+  - {from: atem1.mv3, to: atem1.in39, evidence: diagram}
+  - {from: atem1.mv4, to: atem1.in40, evidence: diagram}
+  - {from: atem2.mv1, to: atem2.in37, evidence: planned}
+  - {from: atem2.mv2, to: atem2.in38, evidence: planned}
+  - {from: atem2.mv3, to: atem2.in39, evidence: planned}
+  - {from: atem2.mv4, to: atem2.in40, evidence: planned}
+
+  # Ties, four each way, allocated per route.
+  - {from: atem1.aux20, to: atem2.in33, evidence: planned}
+  - {from: atem1.aux21, to: atem2.in34, evidence: planned}
+  - {from: atem1.aux22, to: atem2.in35, evidence: planned}
+  - {from: atem1.aux23, to: atem2.in36, evidence: planned}
+  - {from: atem2.aux20, to: atem1.in33, evidence: planned}
+  - {from: atem2.aux21, to: atem1.in34, evidence: planned}
+  - {from: atem2.aux22, to: atem1.in35, evidence: planned}
+  - {from: atem2.aux23, to: atem1.in36, evidence: planned}
+
+  # Cart returns on the Technoprops cart's uncabled inputs 30-40.
+  - {from: atem1.aux1, to: cart.vh.in30, evidence: planned}
+  - {from: atem1.aux2, to: cart.vh.in31, evidence: planned}
+  - {from: atem1.aux3, to: cart.vh.in32, evidence: planned}
+  - {from: atem1.aux4, to: cart.vh.in33, evidence: planned}
+  - {from: atem1.aux5, to: cart.vh.in34, evidence: planned}
+  - {from: atem1.aux6, to: cart.vh.in35, evidence: planned}
+  - {from: atem2.aux1, to: cart.vh.in36, evidence: planned}
+  - {from: atem2.aux2, to: cart.vh.in37, evidence: planned}
+  - {from: atem2.aux3, to: cart.vh.in38, evidence: planned}
+  - {from: atem2.aux4, to: cart.vh.in39, evidence: planned}
+  - {from: atem2.aux5, to: cart.vh.in40, evidence: planned}
+
+  # Recording
+  - {from: atem1.aux24, to: hd1.in1, evidence: diagram}
+  - {from: atem2.aux24, to: hd2.in1, evidence: diagram}
+
+destinations:
+  hd1.in1: {label: HyperDeck 1 record, kind: recorder, protect: while_recording}
+  hd2.in1: {label: HyperDeck 2 record, kind: recorder, protect: while_recording}
+
+default:
+  standard: 2160p23.98
+  names:
+    atem1.aux24: HD1 Record
+    atem2.aux24: HD2 Record
+  decks:
+    hd1: {video_input: SDI, timecode_input: external}
+    hd2: {video_input: SDI, timecode_input: external}

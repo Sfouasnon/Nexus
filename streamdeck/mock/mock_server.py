@@ -127,7 +127,13 @@ class Plant:
     # -- snapshot
 
     def sources(self) -> list[dict]:
-        return [{"id": sid, "name": s["name"], "group": s["group"]} for sid, s in self.topo.sources.items()]
+        return [{"id": sid, "name": s["name"], "group": s["group"],
+                 **({"cameraNumber": s["n"]} if s.get("n") is not None else {})}
+                for sid, s in self.topo.sources.items()]
+
+    def camera_source(self, n: int) -> str | None:
+        """The source id of array camera number n (Nexus Space #25), or None."""
+        return next((sid for sid, s in self.topo.sources.items() if s.get("n") == n), None)
 
     def views(self) -> list[dict]:
         groups = list(dict.fromkeys(s["group"] for s in self.topo.sources.values()))
@@ -236,7 +242,7 @@ class Plant:
         return [{"resource": res, "destinations": ds,
                  "labels": [self.topo.destinations[d]["label"] for d in ds]} for res, ds in steals.items()]
 
-    def execute(self, source: str, looks: list[str], dest: str, plan) -> str:
+    def execute(self, source: str, looks: list[str], dest: str, plan, done=None) -> str:
         """Reserve now, confirm after a simulated readback delay."""
         self.t.commit(self.topo, self.state, source, dest, plan, tuple(looks))
         self.drift.pop(dest, None)
@@ -252,15 +258,17 @@ class Plant:
             if self.pending.get(dest) == gen:
                 del self.pending[dest]
                 self.changed()
+            if done:
+                done(route_id, [{"command": c, "confirmed": True, "ms": self.hop_ms} for c in plan.commands])
 
         asyncio.get_running_loop().call_later(delay, confirm)
         return route_id
 
-    def route(self, source, looks, dest, steal):
+    def route(self, source, looks, dest, steal, done=None):
         plan, refusal = self.plan(source, looks, dest, steal)
         if refusal:
             return refusal, None
-        route_id = self.execute(source, looks, dest, plan)
+        route_id = self.execute(source, looks, dest, plan, done)
         self.changed()
         return None, route_id
 
@@ -362,7 +370,7 @@ class Server:
                     continue
                 if not isinstance(msg, dict):
                     continue
-                ack = self.dispatch(msg)
+                ack = self.dispatch(msg, writer)
                 if ack is not None:
                     self.send(writer, ack)
                 await writer.drain()
@@ -373,7 +381,7 @@ class Server:
             writer.close()
             self.log(f"client {peer} disconnected")
 
-    def dispatch(self, msg: dict):
+    def dispatch(self, msg: dict, writer=None):
         kind, cid = msg.get("type"), msg.get("id")
         self.log(f"<- {json.dumps(msg)}")
 
@@ -397,10 +405,23 @@ class Server:
             return ack()
         if kind == "route":
             source, dest, looks = msg.get("source"), msg.get("destination"), msg.get("looks", [])
+            cam = msg.get("camera")
+            if source is None and isinstance(cam, int) and not isinstance(cam, bool):
+                source = p.camera_source(cam)
+                if source is None:
+                    return ack({"code": "unknown", "reason": f"no camera {cam} in this project", "stealable": False})
             if not isinstance(source, str) or not isinstance(dest, str) or not isinstance(looks, list):
                 return invalid("route needs source, destination and looks[]")
+            if msg.get("await") not in (None, "confirmed"):
+                return invalid('await must be "confirmed" or absent')
             looks = [l for l in looks if l != "cam"]
-            refusal, route_id = p.route(source, looks, dest, bool(msg.get("steal")))
+            done = None
+            if msg.get("await") == "confirmed" and writer is not None:
+                def done(route_id, hops):
+                    out = {"type": "routed", "id": cid, "routeID": route_id, "ok": True, "hops": hops}
+                    self.log(f"-> {json.dumps(out)}")
+                    self.send(writer, out)
+            refusal, route_id = p.route(source, looks, dest, bool(msg.get("steal")), done)
             return ack(refusal, routeID=route_id) if route_id else ack(refusal)
         if kind == "salvo":
             if not isinstance(msg.get("salvoID"), str):

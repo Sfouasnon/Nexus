@@ -161,7 +161,14 @@ final class SurfaceServer {
                   "refusal": SurfaceEngine.refusal("invalid", "not a JSON object")], to: client)
             return
         }
-        if let ack = engine.handle(msg, surface: msg["surface"] as? String) { send(ack, to: client) }
+        let reply: ([String: Any]) -> Void = { [weak self, weak client] m in
+            // Async, so a route that confirms at once still reports after its ack.
+            DispatchQueue.main.async {
+                guard let self, let client else { return }
+                self.send(m, to: client)
+            }
+        }
+        if let ack = engine.handle(msg, surface: msg["surface"] as? String, reply: reply) { send(ack, to: client) }
     }
 
     private func send(_ obj: [String: Any], to client: Client) {
