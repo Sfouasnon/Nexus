@@ -309,6 +309,24 @@ func runSurfaceTests(loader: TopologyLoader, topoDir: URL, check: (Bool, String)
         let tied = engine.state.routes["cart.vh.out7"]?.resources ?? []
         check(tied.first == "atem2.aux21" && tied.contains("atem1.aux2"), "ties: 7th ATEM 2 camera crosses a tie")
         check(dest("cart.vh.out7")["state"] as? String == "ok", "ties: tied route confirmed")
+
+        // Decks protect their record input while they record.
+        engine.reset()
+        check(dest("hd1.in1")["state"] as? String != "protected", "recording: idle deck input is free")
+        engine.setRecording(["hd1"])
+        let rec = dest("hd1.in1")
+        check(rec["state"] as? String == "protected" && (rec["reason"] as? String ?? "").contains("recording"),
+              "recording: recording deck input shows protected")
+        check(dest("hd2.in1")["state"] as? String != "protected", "recording: only the recording deck")
+        let blocked = send(["type": "route", "id": "r1", "camera": 3, "destination": "hd1.in1"])
+        check((blocked["refusal"] as? [String: Any])?["code"] as? String == "protected", "recording: route to it refused")
+        let other = send(["type": "route", "id": "r2", "camera": 3, "destination": "hd2.in1"])
+        check(other["ok"] as? Bool == true, "recording: the other deck still routes")
+        engine.reset()
+        check(engine.state.recording == ["hd1.in1"], "recording: survives reset")
+        engine.setRecording([])
+        let freed = send(["type": "route", "id": "r3", "camera": 3, "destination": "hd1.in1"])
+        check(freed["ok"] as? Bool == true, "recording: route allowed once the deck stops")
     } catch {
         check(false, "routing through Nexus: \(error)")
     }

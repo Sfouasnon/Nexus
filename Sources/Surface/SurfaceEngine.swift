@@ -7,9 +7,12 @@ import Foundation
 // Pure Swift (Foundation only), so Tools/test-topology.sh can test it with fake drivers.
 // Every call must come from one thread (the main thread in the app).
 //
-// Thin slice, not yet here: HyperDeck record protection (`recording` stays empty, so only
-// `protect: always` destinations are protected), reverse lookup of what a drifted
-// destination really shows, and compensation after a failed hop.
+// Record protection: the app reports which deck devices are recording (`setRecording`), and
+// their `protect: while_recording` destinations refuse routes until the deck stops. A deck
+// with no tab, or offline, counts as not recording.
+//
+// Thin slice, not yet here: reverse lookup of what a drifted destination really shows, and
+// compensation after a failed hop.
 
 final class SurfaceEngine {
     struct Favorite: Codable, Equatable {
@@ -32,6 +35,8 @@ final class SurfaceEngine {
     /// only while this is false. Changes no routing. Survives a project switch.
     private(set) var live = false
     private(set) var liveSince: Date?
+    /// Project device ids of the decks recording right now, from deck transport.
+    private(set) var recordingDevices: Set<String> = []
     /// Persist the live flag (the app keeps it across relaunches).
     var onLiveChanged: (Bool, Date?) -> Void = { _, _ in }
 
@@ -98,6 +103,7 @@ final class SurfaceEngine {
         failed = [:]
         routeIDs = [:]
         routeCommands = [:]
+        applyRecording()
     }
 
     func note(_ line: String) { notices.append(line) }
@@ -111,6 +117,28 @@ final class SurfaceEngine {
              "since": liveSince.map { Self.iso($0) } as Any])
         onLiveChanged(live, liveSince)
         changed()
+    }
+
+    /// Sets which devices are recording (project device ids, e.g. "hd1"). Every
+    /// `protect: while_recording` destination on those devices is protected until the set
+    /// drops them. Logs each start and stop.
+    func setRecording(_ devices: Set<String>) {
+        guard devices != recordingDevices else { return }
+        let started = devices.subtracting(recordingDevices).sorted()
+        let stopped = recordingDevices.subtracting(devices).sorted()
+        recordingDevices = devices
+        applyRecording()
+        log(["type": "recording", "started": started, "stopped": stopped])
+        changed()
+    }
+
+    private func applyRecording() {
+        var out = Set<String>()
+        for e in topo?.destinations.entries ?? [] where e.value.protect == "while_recording" {
+            let device = String(e.value.port.prefix { $0 != "." })
+            if recordingDevices.contains(device) { out.insert(e.key) }
+        }
+        state.recording = out
     }
 
     static func iso(_ d: Date) -> String {

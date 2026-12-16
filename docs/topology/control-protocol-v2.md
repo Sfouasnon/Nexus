@@ -242,6 +242,11 @@ Acked with `ok:true`. Lets a client detect a hung server.
 | `offline` | A device on this destination's path isn't connected. | red |
 | `protected` | The destination can't be changed now (recording, `protect: always`). | grey |
 
+A `protect: while_recording` destination is protected while its deck records. Nexus reads
+that from the deck's HyperDeck tab (transport status), matched to the project device by
+address, else by tab order. A deck with no tab counts as not recording; a deck that goes
+offline keeps its last known state.
+
 A key that was just refused flashes red for about 1.5 s, then returns to its state colour.
 An `occupied` refusal with `stealable:true` instead arms the key for 4 s: it draws amber
 with "Press to steal" and the count of affected destinations. A second press inside the
