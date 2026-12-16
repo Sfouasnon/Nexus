@@ -249,4 +249,85 @@ func runSurfaceTests(loader: TopologyLoader, topoDir: URL, check: (Bool, String)
     } catch {
         check(false, "surface engine: \(error)")
     }
+
+    // MARK: routing through Nexus: camera numbers, confirmed routes, ties (Nexus Space #25)
+    do {
+        let clock = ManualScheduler()
+        let a1 = FakeDriver("atem1", clock: clock), a2 = FakeDriver("atem2", clock: clock)
+        let vh = FakeDriver("cart.vh", clock: clock)
+        let ex = RouteExecutor(drivers: ["atem1": a1, "atem2": a2, "cart.vh": vh], scheduler: clock)
+        let engine = SurfaceEngine(topologyDir: topoDir, executor: ex)
+        try engine.load(project: "hercules-52")
+        var replies: [[String: Any]] = []
+        func send(_ m: [String: Any]) -> [String: Any] { engine.handle(m, reply: { replies.append($0) }) ?? [:] }
+        func dest(_ id: String) -> [String: Any] {
+            (engine.snapshot()["destinations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == id } ?? [:]
+        }
+
+        let srcs = engine.snapshot()["sources"] as? [[String: Any]] ?? []
+        let cam35 = srcs.first { $0["id"] as? String == "kx35" } ?? [:]
+        check(cam35["cameraNumber"] as? Int == 35 && cam35["name"] as? String == "IC Cam", "camera number: in the snapshot")
+        check(srcs.first { $0["id"] as? String == "wit1" }?["cameraNumber"] == nil, "camera number: only array cameras carry one")
+
+        // Camera 35 is on ATEM 2; Top Left goes through an ATEM 2 return.
+        let r = send(["type": "route", "id": "c35", "camera": 35, "destination": "cart.vh.out1", "await": "confirmed"])
+        check(r["ok"] as? Bool == true, "camera number: route by camera number")
+        check(replies.isEmpty, "confirmed: no routed report before readback")
+        clock.advance(0.3)
+        check(dest("cart.vh.out1")["source"] as? String == "kx35", "camera number: camera 35 on Top Left")
+        let routed = replies.first ?? [:]
+        check(replies.count == 1 && routed["type"] as? String == "routed" && routed["id"] as? String == "c35"
+              && routed["ok"] as? Bool == true && routed["routeID"] as? String == r["routeID"] as? String,
+              "confirmed: one routed report with the request id and routeID")
+        check((routed["hops"] as? [[String: Any]])?.count == 2, "confirmed: report lists each confirmed hop")
+
+        // No await: no report.
+        _ = send(["type": "route", "id": "n", "camera": 1, "destination": "cart.vh.out2"])
+        clock.advance(0.3)
+        check(replies.count == 1, "confirmed: plain routes send no routed report")
+
+        // A failing hop reports ok false with the reason.
+        a2.deaf = true
+        _ = send(["type": "route", "id": "f", "camera": 40, "destination": "cart.vh.out3", "await": "confirmed"])
+        clock.advance(0.7)
+        let fail = replies.last ?? [:]
+        check(replies.count == 2 && fail["ok"] as? Bool == false && (fail["failure"] as? String ?? "").contains("atem2"),
+              "confirmed: failed route reports ok false and the device")
+        a2.deaf = false
+
+        let none = send(["type": "route", "id": "x", "camera": 99, "destination": "cart.vh.out4"])
+        check((none["refusal"] as? [String: Any])?["code"] as? String == "unknown", "camera number: unknown camera")
+        let badAwait = send(["type": "route", "id": "y", "camera": 2, "destination": "cart.vh.out4", "await": "soon"])
+        check((badAwait["refusal"] as? [String: Any])?["code"] as? String == "invalid", "confirmed: bad await is invalid")
+
+        // ATEM 2 cameras beyond its 5 returns go through a tie into ATEM 1.
+        engine.reset()
+        for (i, n) in (29...35).enumerated() {
+            _ = send(["type": "route", "id": "t\(n)", "camera": n, "destination": "cart.vh.out\(i + 1)"])
+        }
+        clock.advance(1)
+        let tied = engine.state.routes["cart.vh.out7"]?.resources ?? []
+        check(tied.first == "atem2.aux21" && tied.contains("atem1.aux2"), "ties: 7th ATEM 2 camera crosses a tie")
+        check(dest("cart.vh.out7")["state"] as? String == "ok", "ties: tied route confirmed")
+
+        // Decks protect their record input while they record.
+        engine.reset()
+        check(dest("hd1.in1")["state"] as? String != "protected", "recording: idle deck input is free")
+        engine.setRecording(["hd1"])
+        let rec = dest("hd1.in1")
+        check(rec["state"] as? String == "protected" && (rec["reason"] as? String ?? "").contains("recording"),
+              "recording: recording deck input shows protected")
+        check(dest("hd2.in1")["state"] as? String != "protected", "recording: only the recording deck")
+        let blocked = send(["type": "route", "id": "r1", "camera": 3, "destination": "hd1.in1"])
+        check((blocked["refusal"] as? [String: Any])?["code"] as? String == "protected", "recording: route to it refused")
+        let other = send(["type": "route", "id": "r2", "camera": 3, "destination": "hd2.in1"])
+        check(other["ok"] as? Bool == true, "recording: the other deck still routes")
+        engine.reset()
+        check(engine.state.recording == ["hd1.in1"], "recording: survives reset")
+        engine.setRecording([])
+        let freed = send(["type": "route", "id": "r3", "camera": 3, "destination": "hd1.in1"])
+        check(freed["ok"] as? Bool == true, "recording: route allowed once the deck stops")
+    } catch {
+        check(false, "routing through Nexus: \(error)")
+    }
 }

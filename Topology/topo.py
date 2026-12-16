@@ -1088,6 +1088,24 @@ def run_refusals():
     show(hz, st, "kx99", "cart.vh.out1")
 
 
+def run_ties():
+    """52-camera recable: ATEM 2 cameras reach the cart through ties into ATEM 1."""
+    t = load_project(ROOT / "projects" / "hercules-52.yaml")
+    st = State()
+    monitors = [d for d, m in t.destinations.items() if m.get("kind") == "monitor"]
+    print("hercules-52: cameras 29-37 (all on ATEM 2) on the 9 cart monitors, then more screens")
+    reqs = [(f"kx{29 + i:02}", d) for i, d in enumerate(monitors)]
+    reqs += [("kx01", "cart.vh.out10"), ("kx40", "cart.vh.out11"), ("kx02", "cart.vh.out11")]
+    for src, dst in reqs:
+        p = resolve(t, st, src, dst)
+        print(f"> {t.sources[src]['name']}  ->  {t.destinations[dst]['label']}")
+        if not p.ok:
+            print(f"  REFUSED: {p.reason}")
+            continue
+        commit(t, st, src, dst, p)
+        print(f"  ok via {', '.join(p.resources)}")
+
+
 def run_internal():
     """ATEM internal sources: program and clean feeds, selected on an aux like any input."""
     rb = load_project(ROOT / "projects" / "hercules-rebuild.yaml")
@@ -1147,6 +1165,10 @@ def write_golden(out_dir: Path):
         "state-captured.txt": lambda: print_state(load_project(ROOT / "projects/hercules-rebuild.yaml",
                                                                captured=ROOT / "fixtures/snapshot-hercules.yaml")),
         "drift-hercules-rebuild.txt": run_drift,
+        "validate-hercules-52.txt": lambda: print_issues(load_project(ROOT / "projects/hercules-52.yaml")),
+        "loadtest-hercules-52.txt": lambda: run_load_test(ROOT / "projects/hercules-52.yaml"),
+        "state-hercules-52.txt": lambda: print_state(load_project(ROOT / "projects/hercules-52.yaml")),
+        "ties-hercules-52.txt": run_ties,
     }
     for name, fn in jobs.items():
         buf = io.StringIO()

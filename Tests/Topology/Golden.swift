@@ -39,7 +39,31 @@ struct GoldenScenarios {
                 try loader.project("hercules-rebuild")
                     .driftLines(snapshot: loader.loadJSON("fixtures/snapshot-hercules.json")).forEach(o.line)
             }),
+            ("validate-hercules-52.txt", { o in printIssues(try loader.project("hercules-52"), o) }),
+            ("loadtest-hercules-52.txt", { o in try loadTest("hercules-52", o) }),
+            ("state-hercules-52.txt", { o in try loader.project("hercules-52").stateReport().forEach(o.line) }),
+            ("ties-hercules-52.txt", { o in try ties(o) }),
         ]
+    }
+
+    /// 52-camera recable: ATEM 2 cameras reach the cart through ties into ATEM 1.
+    func ties(_ out: TextOut) throws {
+        let t = try loader.project("hercules-52")
+        var st = PlantSnapshot()
+        let monitors = t.destinations.entries.filter { $0.value.kind == "monitor" }.map(\.key)
+        out.line("hercules-52: cameras 29-37 (all on ATEM 2) on the 9 cart monitors, then more screens")
+        var reqs = monitors.enumerated().map { (TopologyLoader.format("kx{n:02}", ["n": .int(29 + $0.offset)]), $0.element) }
+        reqs += [("kx01", "cart.vh.out10"), ("kx40", "cart.vh.out11"), ("kx02", "cart.vh.out11")]
+        for (src, dst) in reqs {
+            let p = t.resolve(source: src, destination: dst, state: st)
+            out.line("> \(t.sources[src]?.name ?? src)  ->  \(t.destinations[dst]?.label ?? dst)")
+            guard p.ok else {
+                out.line("  REFUSED: \(p.refusal?.message ?? "")")
+                continue
+            }
+            st.commit(p, in: t)
+            out.line("  ok via \(p.resources.joined(separator: ", "))")
+        }
     }
 
     /// Route a different array camera to every cart monitor at once; report refusals.

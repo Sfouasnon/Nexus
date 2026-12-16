@@ -143,7 +143,7 @@ final class SurfaceController {
         let devices = topo.devices.values
 
         func assign<T: AnyObject>(_ devs: [TopoDevice], _ tabs: [T], kind: String, name: (T) -> String,
-                                  address: (T) -> String, make: (TopoDevice, T) -> DeviceDriver) {
+                                  address: (T) -> String, use: (TopoDevice, T) -> Void) {
             var used = Set<ObjectIdentifier>()
             var chosen: [String: (tab: T, how: String)] = [:]
             // Address matches first, so a positional pick can't take a tab another device names.
@@ -161,7 +161,7 @@ final class SurfaceController {
             }
             for d in devs {
                 if let c = chosen[d.id] {
-                    drivers[d.id] = make(d, c.tab)
+                    use(d, c.tab)
                     lines.append("\(d.label) -> \(kind) tab \"\(name(c.tab))\" \(c.how)")
                 } else {
                     lines.append("\(d.label) -> no \(kind) tab (add one with Add Hardware)")
@@ -170,10 +170,16 @@ final class SurfaceController {
         }
         assign(devices.filter { $0.spec.driver == "videohub" }, workspace.routers, kind: "Videohub",
                name: { $0.name }, address: { $0.store.host },
-               make: { VideohubRouteDriver(deviceID: $0.id, store: $1.store) })
+               use: { drivers[$0.id] = VideohubRouteDriver(deviceID: $0.id, store: $1.store) })
         assign(devices.filter { $0.spec.driver == "atem" }, workspace.atems, kind: "ATEM",
                name: { $0.name }, address: { $0.bridge.switcherAddress(0) },
-               make: { ATEMAuxDriver(deviceID: $0.id, bridge: $1.bridge) })
+               use: { drivers[$0.id] = ATEMAuxDriver(deviceID: $0.id, bridge: $1.bridge) })
+        // Decks drive no routes here; their transport protects their record inputs.
+        var recording = Set<String>()
+        assign(devices.filter { $0.spec.driver == "hyperdeck" }, workspace.hyperdecks, kind: "HyperDeck",
+               name: { $0.name }, address: { $0.host },
+               use: { d, tab in if tab.deck.isRecording { recording.insert(d.id) } })
+        engine.setRecording(recording)
         if lines != mapping {
             mapping = lines
             for l in lines { engine.note(l) }

@@ -28,7 +28,8 @@ decides every hop.
    Snapshots are whole, not deltas: they're small (Hercules at 42 cameras is ~25 KB)
    and a client that misses one recovers on the next.
 4. Client sends commands. Every command carries a client-chosen string `id`; the server
-   answers each with exactly one `ack` carrying the same `id`.
+   answers each with exactly one `ack` carrying the same `id`. A `route` sent with
+   `await:"confirmed"` also gets one `routed` message later, after its `ack`.
 
 A client that sees `protocolVersion` other than 2 disconnects and stays disconnected.
 Guessing at a changed wire format risks routing the wrong picture.
@@ -84,6 +85,7 @@ Field rules:
 | `live` | "Show is live", set by the operator. While `true`, CompanionRouting must not regenerate or re-push buttons; it waits for `false`. Changes no routing in Nexus. Kept across a project switch and a Nexus relaunch. Clients that predate it treat a missing field as `false`. |
 | `liveSince` | ISO 8601 UTC time the show went live, or `null` while not live. |
 | `sources` | In **display order**. The server decides the order; clients never sort. |
+| `sources[].cameraNumber` | Array cameras only: the camera number (1-based), the stable key ShowConsole uses (Nexus Space #3, #25). Absent on other sources. |
 | `groups` | Every group used by `sources`, in display order. |
 | `destinations[].source` | Logical source id currently on that destination, from readback. `null` if nothing known. |
 | `destinations[].looks` | Looks of the current route, `[]` for a plain camera feed. |
@@ -154,6 +156,26 @@ apart in its log and UI.
   after an `occupied` refusal with `stealable:true` (HANDOVER §3.8).
 - Re-sending a route that is already up re-sends every hop. That is deliberate: it is how
   an operator fixes a monitor that someone changed by hand.
+- `camera` (integer) may replace `source`: the array camera with that camera number.
+  `{"type":"route","id":"8","camera":35,"destination":"cart.vh.out1"}`. An unknown number
+  is refused with code `unknown`.
+- `await:"confirmed"` asks for a `routed` message once every hop is confirmed from
+  readback, or the first one fails. Use it to chain steps ("route, then record") instead
+  of a fixed delay. Without it no `routed` is sent.
+
+### `routed` (server → client, only after `await:"confirmed"`)
+
+```json
+{"type":"routed","id":"8","routeID":"r-14","ok":true,
+ "hops":[{"command":"ATEM 2: Aux 1 <- input 7","confirmed":true,"ms":41},
+         {"command":"Smart Videohub 40x40: out 1 <- in 36","confirmed":true,"ms":63}]}
+{"type":"routed","id":"9","routeID":"r-15","ok":false,
+ "failure":"no readback from atem2 within 500 ms","hops":[...]}
+```
+
+Sent only to the client that asked, always after the route's `ack`. `ok:false` means the
+destination did not change (the destination hop is last); upstream hops listed as
+confirmed may have changed.
 
 ### `salvo`
 
@@ -219,6 +241,11 @@ Acked with `ok:true`. Lets a client detect a hung server.
 | `broken` | A steal took a resource this destination depended on. | amber |
 | `offline` | A device on this destination's path isn't connected. | red |
 | `protected` | The destination can't be changed now (recording, `protect: always`). | grey |
+
+A `protect: while_recording` destination is protected while its deck records. Nexus reads
+that from the deck's HyperDeck tab (transport status), matched to the project device by
+address, else by tab order. A deck with no tab counts as not recording; a deck that goes
+offline keeps its last known state.
 
 A key that was just refused flashes red for about 1.5 s, then returns to its state colour.
 An `occupied` refusal with `stealable:true` instead arms the key for 4 s: it draws amber

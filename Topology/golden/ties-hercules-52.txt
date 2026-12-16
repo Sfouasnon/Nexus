@@ -1,0 +1,25 @@
+hercules-52: cameras 29-37 (all on ATEM 2) on the 9 cart monitors, then more screens
+> HA Cam  ->  Top Left
+  ok via atem2.aux1, cart.vh.out1
+> HB Cam  ->  Top Right
+  ok via atem2.aux2, cart.vh.out2
+> HC Cam  ->  TV Logic 1
+  ok via atem2.aux3, cart.vh.out3
+> HD Cam  ->  TV Logic 2
+  ok via atem2.aux4, cart.vh.out4
+> IA Cam  ->  TV Logic 3
+  ok via atem2.aux5, cart.vh.out5
+> IB Cam  ->  Bottom Left Eizo
+  ok via atem2.aux20, atem1.aux1, cart.vh.out6
+> IC Cam  ->  Bottom Right Eizo
+  ok via atem2.aux21, atem1.aux2, cart.vh.out7
+> ID Cam  ->  Addl 1
+  ok via atem2.aux22, atem1.aux3, cart.vh.out8
+> JA Cam  ->  Addl 2
+  ok via atem2.aux23, atem1.aux4, cart.vh.out9
+> AA Cam  ->  A 4K
+  ok via atem1.aux5, cart.vh.out10
+> JD Cam  ->  B 4K
+  REFUSED: no free path: all 5 ATEM 2 auxes feeding Smart Videohub 40x40 are busy -- a second press steals
+> AB Cam  ->  B 4K
+  ok via atem1.aux6, cart.vh.out11
