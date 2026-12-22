@@ -10,6 +10,9 @@ Speaks the three calls Nexus uses, as CompanionRouting main 953a7a7 (PR #206) an
   POST /api/nexus/load   {path, host, port} -> 200 {ok, version, page, backup, ...}
                          409 live, 400 not in folder / bad body, 403 browser Origin,
                          502 {error, step} when told to fail
+  GET  /api/deck         {available, running, build: {name, file} | null}   (ShowConsole 4c32a8f)
+  POST /api/deck/push-build {path} -> 200 {pushed, phase, running, build}; 400/403/404/500 {error}.
+                         Not refused while live (ShowConsole leaves that to Nexus).
 
 Test controls (not part of CR):
   POST /mock/live      {"live": true|false}
@@ -27,7 +30,7 @@ from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-STATE = {"live": False, "fail": None, "loads": []}
+STATE = {"live": False, "fail": None, "loads": [], "deck": None, "pushes": []}
 
 
 def make_projects(folder):
@@ -94,8 +97,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"name": p["name"], "hardware": ["VideoHub 40x40", "ATEM 1", "ATEM 2"],
                                     "groups": [{"name": k, "color": c} for k, c in colors.items()],
                                     "pages": pages})
+        if url.path == "/api/deck":
+            d = STATE["deck"]
+            return self.reply(200, {"available": True, "running": d is not None,
+                                    "build": {"name": d["name"], "file": d["path"]} if d else None})
         if url.path == "/mock/log":
-            return self.reply(200, {"loads": STATE["loads"]})
+            return self.reply(200, {"loads": STATE["loads"], "pushes": STATE["pushes"]})
         if url.path == "/":
             path = parse_qs(url.query).get("open", [""])[0]
             p = self.find(path)
@@ -113,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/mock/fail":
             STATE["fail"] = (body or {}).get("step")
             return self.reply(200, {"fail": STATE["fail"]})
+        if url.path == "/api/deck/push-build":
+            return self.push(body)
         if url.path != "/api/nexus/load":
             return self.reply(404, {"error": "not found"})
         if self.headers.get("Origin"):
@@ -141,6 +150,26 @@ class Handler(BaseHTTPRequestHandler):
                                 "backup": f"mock before sending {p['name']}.companionconfig",
                                 "decks": {"page": 3, "moved": [], "failed": []},
                                 "ipads": {"set": [], "failed": [], "unlimited": []}, **build})
+
+
+    def push(self, body):
+        if self.headers.get("Origin"):
+            return self.reply(403, {"error": "Requests from web pages are refused."})
+        STATE["pushes"].append({"body": body})
+        path = (body or {}).get("path")
+        if not path:
+            return self.reply(400, {"error": "No project was given."})
+        p = self.find(path)
+        if not p:
+            return self.reply(400, {"error": f"That project isn't in the projects folder ({self.folder})."})
+        if not os.path.exists(path):
+            return self.reply(404, {"error": "That project file is gone."})
+        if not p["readable"]:
+            return self.reply(500, {"error": "That project file is damaged, so it can't be pushed."})
+        changed = STATE["deck"] is None or STATE["deck"]["path"] != path
+        STATE["deck"] = p
+        return self.reply(200, {"pushed": changed, "phase": "running", "running": True,
+                                "build": {"name": p["name"], "file": p["path"]}})
 
 
 def main():

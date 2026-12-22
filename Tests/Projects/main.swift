@@ -123,6 +123,46 @@ do {
     else { check(false, "unreachable: got \(error)") }
 }
 
+// MARK: Push to surfaces (fake transport)
+
+rec = Recorder()
+rec.answers["/api/deck/push-build"] = (200, #"{"pushed":true,"phase":"running","running":true,"build":{"name":"Azores Demo","file":"/p/A.project.json"}}"#)
+let pushed = try await CRClient(endpoints: loop, transport: fake(rec)).pushToSurfaces(path: "/p/A.project.json", isLive: { false })
+check(rec.requests.map(\.path) == ["/api/deck/push-build"] && rec.requests[0].method == "POST"
+      && rec.requests[0].body.count == 1 && rec.requests[0].body["path"] as? String == "/p/A.project.json",
+      "push: one POST /api/deck/push-build with only the path")
+check(pushed == .init(pushed: true, name: "Azores Demo", running: true), "push: 200 read")
+rec = Recorder()
+rec.answers["/api/deck/push-build"] = (200, #"{"pushed":false,"running":true,"build":{"name":"Azores Demo"}}"#)
+let same = try await CRClient(endpoints: loop, transport: fake(rec)).pushToSurfaces(path: "/p/A.project.json", isLive: { false })
+check(!same.pushed, "push: pushed false kept (nothing changed)")
+for (status, msg) in [(400, "That file isn't in the projects folder."), (404, "That project file is gone."),
+                      (409, "The surfaces can't take a project right now."), (500, "The project file is damaged.")] {
+    let r = Recorder()
+    r.answers["/api/deck/push-build"] = (status, "{\"error\":\"\(msg)\"}")
+    do {
+        _ = try await CRClient(endpoints: loop, transport: fake(r)).pushToSurfaces(path: "/p/A.project.json", isLive: { false })
+        check(false, "push \(status) must throw")
+    } catch { check(error as? CRError == .pushRefused(status, msg) && "\(error)" == msg, "push \(status): ShowConsole's words shown as is") }
+}
+rec = Recorder()
+do {
+    _ = try await CRClient(endpoints: loop, transport: fake(rec)).pushToSurfaces(path: "/p/A.project.json", isLive: { true })
+    check(false, "live push must throw")
+} catch { check(error as? CRError == .showLive && rec.requests.isEmpty, "push while live: refused here before any request") }
+
+rec = Recorder()
+rec.answers["/api/deck"] = (200, #"{"available":true,"running":true,"build":{"name":"12 Camera Array","file":"/p/12.project.json"}}"#)
+let deck = try await CRClient(endpoints: loop, transport: fake(rec)).deckStatus()
+check(deck == .init(available: true, running: true, buildName: "12 Camera Array", buildFile: "/p/12.project.json"), "deck status read")
+rec.answers["/api/deck"] = (200, #"{"available":true,"running":false,"build":{"file":"/p/Azores Demo.project.json"}}"#)
+check(try await CRClient(endpoints: loop, transport: fake(rec)).deckStatus()?.buildName == "Azores Demo", "deck: name from file when missing")
+rec.answers["/api/deck"] = (200, #"{"available":false,"running":false,"build":null}"#)
+let off = try await CRClient(endpoints: loop, transport: fake(rec)).deckStatus()
+check(off?.available == false && off?.buildName == nil, "deck: unavailable, nothing on the surfaces")
+rec.answers["/api/deck"] = (404, #"{"error":"not found"}"#)
+check(try await CRClient(endpoints: loop, transport: fake(rec)).deckStatus() == nil, "deck: 404 (older ShowConsole) is nil, button hidden")
+
 // MARK: Preview parsing
 
 let pv = try CRPreview.parse(Data(##"{"name":"X","hardware":[{"label":"ATEM 1"},"VideoHub 40x40"],"pages":[{"page":"2","buttons":[{"row":0,"col":9,"label":"Go","bg":"#ff0000"}]}]}"##.utf8))
@@ -185,6 +225,26 @@ if let mock = ProcessInfo.processInfo.environment["CR_MOCK_URL"], let base = URL
         _ = try await client.loadAsIs(path: projects[0].path, isLive: { false })
         check(false, "mock live must refuse")
     } catch { check(error as? CRError == .showLive, "mock answers 409 while live") }
+    // Push to surfaces: the stand-in doesn't refuse while live, like ShowConsole; Nexus does.
+    do {
+        _ = try await client.pushToSurfaces(path: projects[0].path, isLive: { true })
+        check(false, "push while live must refuse")
+    } catch { check(error as? CRError == .showLive, "push refused by Nexus while live") }
+    try await post("mock/live", #"{"live":false}"#)
+    let before = try await client.deckStatus()
+    check(before?.available == true && before?.buildName == nil, "mock deck: available, empty")
+    let p1 = try await client.pushToSurfaces(path: projects[0].path, isLive: { false })
+    check(p1.pushed && p1.name == "12 Camera Array", "mock push: \(p1)")
+    check(try await client.deckStatus()?.buildName == "12 Camera Array", "mock deck shows the pushed project")
+    check(try await client.pushToSurfaces(path: projects[0].path, isLive: { false }).pushed == false, "mock push again: nothing changed")
+    do {
+        _ = try await client.pushToSurfaces(path: "/elsewhere.project.json", isLive: { false })
+        check(false, "mock push outside folder must refuse")
+    } catch { if case .pushRefused(400, let why)? = error as? CRError { check(!why.isEmpty, "mock push 400: \(why)") } else { check(false, "push 400: \(error)") } }
+    do {
+        _ = try await client.pushToSurfaces(path: projects[2].path, isLive: { false })
+        check(false, "mock push broken file must refuse")
+    } catch { if case .pushRefused(500, _)? = error as? CRError { check(true, "mock push 500 damaged file") } else { check(false, "push 500: \(error)") } }
     let (page, _) = try await URLSession.shared.data(from: client.endpoints.openInBrowserURL(path: projects[0].path))
     check(String(decoding: page, as: UTF8.self).contains("12 Camera Array"), "mock ?open= finds the project")
 } else {

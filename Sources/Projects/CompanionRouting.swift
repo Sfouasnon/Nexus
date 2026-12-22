@@ -13,6 +13,11 @@ import Foundation
 //   everything with no review, saving a Companion backup first. Refused while the show is
 //   live, here and by CompanionRouting (409).
 //
+// - "Push to surfaces": POST /api/deck/push-build {path}; ShowConsole (CompanionRouting's
+//   new name) puts the project on its own Stream Decks and iPads, without Companion. Shown
+//   only when GET /api/deck says available. Refused here while live: ShowConsole doesn't
+//   refuse it, and the surfaces drop out briefly (board #21 msg 136, Stephen yes 2026-12-22).
+//
 // Contract: CompanionRouting main 953a7a7 (PR #206), board #21 msg 124; samples in
 // Nexus-Space showfile/samples/companionrouting/.
 //
@@ -152,6 +157,28 @@ struct CRPreview: Equatable, Sendable {
     }
 }
 
+/// What is on ShowConsole's own Stream Decks and iPads, from GET /api/deck:
+/// `{available, running, build: {name, file}}`.
+struct CRDeckStatus: Equatable, Sendable {
+    var available: Bool
+    var running: Bool
+    var buildName: String?
+    var buildFile: String?
+
+    static func parse(_ data: Data) throws -> CRDeckStatus {
+        guard let d = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw CRError.badResponse("GET /api/deck: expected an object")
+        }
+        let build = d["build"] as? [String: Any]
+        let file = build?["file"] as? String
+        let name = (build?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? file.map { CRProject.displayName(path: $0) }
+        return CRDeckStatus(available: d["available"] as? Bool ?? false,
+                            running: d["running"] as? Bool ?? false,
+                            buildName: name, buildFile: file)
+    }
+}
+
 enum CRError: Error, Equatable, CustomStringConvertible {
     case unreachable(String)
     case showLive
@@ -162,6 +189,8 @@ enum CRError: Error, Equatable, CustomStringConvertible {
     /// import or decks; up to and including backup, nothing was sent.
     case companion(step: String, message: String)
     case badResponse(String)
+    /// Push to surfaces refused by ShowConsole; its own words, meant for the tech.
+    case pushRefused(Int, String)
 
     var description: String {
         switch self {
@@ -174,6 +203,7 @@ enum CRError: Error, Equatable, CustomStringConvertible {
                 ? "Companion didn't take it at the \(step) step, and nothing was sent: \(message)"
                 : "Companion stopped at the \(step) step, part way through: \(message). Use Put back what was there in CompanionRouting to undo."
         case .badResponse(let why): why
+        case .pushRefused(let status, let why): why.isEmpty ? "ShowConsole refused the push (HTTP \(status))." : why
         }
     }
 }
@@ -299,6 +329,44 @@ struct CRClient: Sendable {
                           backup: dict["backup"] as? String,
                           firstPage: dict["page"] as? Int,
                           open: dict["open"] as? String)
+    }
+
+    /// What is on ShowConsole's surfaces. nil when this ShowConsole has no /api/deck (404),
+    /// so the button stays hidden on older builds.
+    func deckStatus() async throws -> CRDeckStatus? {
+        var request = URLRequest(url: endpoints.base.appendingPathComponent("api/deck"), timeoutInterval: 5)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (status, body) = try await send(request)
+        if status == 404 { return nil }
+        guard (200..<300).contains(status) else { throw CRError.refused(status, Self.text(body)) }
+        return try CRDeckStatus.parse(body)
+    }
+
+    /// What ShowConsole answers when a push went in (200).
+    struct PushResult: Equatable, Sendable {
+        /// false: nothing had changed since that project's last push.
+        var pushed: Bool
+        var name: String
+        var running: Bool?
+    }
+
+    /// "Push to surfaces": POST /api/deck/push-build {path}. ShowConsole replaces the project
+    /// on its Stream Decks and iPads. Companion isn't touched. `isLive` is asked first;
+    /// ShowConsole itself doesn't refuse while live, so this check is the only one.
+    func pushToSurfaces(path: String, isLive: @Sendable () async -> Bool) async throws -> PushResult {
+        guard await !isLive() else { throw CRError.showLive }
+        var request = URLRequest(url: endpoints.base.appendingPathComponent("api/deck/push-build"), timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["path": path], options: [.sortedKeys])
+        let (status, reply) = try await send(request)
+        guard (200..<300).contains(status) else { throw CRError.pushRefused(status, Self.text(reply)) }
+        let dict = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] ?? [:]
+        let build = dict["build"] as? [String: Any]
+        return PushResult(pushed: dict["pushed"] as? Bool ?? true,
+                          name: (build?["name"] as? String) ?? CRProject.displayName(path: path),
+                          running: dict["running"] as? Bool)
     }
 
     private func post(_ path: String, _ body: [String: Any], timeout: TimeInterval) async throws -> Data {

@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// Pick a CompanionRouting project for this show and load it: "Open in CompanionRouting"
-/// (default, review there) or "Load as is" (straight to Companion, confirmed first).
+/// (default, review there), "Load as is" (straight to Companion, confirmed first), or
+/// "Push to surfaces" (ShowConsole's own Stream Decks and iPads, confirmed first, shown only
+/// when ShowConsole has surfaces).
 struct CompanionProjectsSheet: View {
     @Bindable var model: CompanionProjects
     /// Ticks once a second so Show Is Live follows the Surface menu.
@@ -9,6 +11,7 @@ struct CompanionProjectsSheet: View {
     let onClose: () -> Void
     @State private var selection: String?
     @State private var confirmingLoad = false
+    @State private var confirmingPush = false
     @State private var editingAddresses = false
     @State private var crAddress = ""
     @State private var companionAddress = ""
@@ -40,6 +43,15 @@ struct CompanionProjectsSheet: View {
                 } else {
                     Text("no project linked yet").font(.callout).foregroundStyle(.secondary)
                 }
+                if let deck = model.deck, deck.available {
+                    Text("·").foregroundStyle(.secondary)
+                    Label(deck.buildName.map { "surfaces show \($0)" } ?? "surfaces empty",
+                          systemImage: "rectangle.grid.3x2")
+                        .font(.callout)
+                        .foregroundStyle(deck.running ? Color.primary : .orange)
+                        .help(deck.running ? "On ShowConsole's Stream Decks and iPads" : "ShowConsole's surfaces aren't running")
+                        .accessibilityIdentifier("cr-surfaces")
+                }
                 Spacer()
                 Button(editingAddresses ? "Hide addresses" : "Addresses…") {
                     crAddress = endpoints.base.absoluteString
@@ -51,7 +63,7 @@ struct CompanionProjectsSheet: View {
             if editingAddresses { addressEditor }
 
             if live {
-                Label("Show Is Live: Load as is is off. Open in CompanionRouting still works for checking.",
+                Label("Show Is Live: Load as is and Push to surfaces are off. Open in CompanionRouting still works for checking.",
                       systemImage: "dot.radiowaves.left.and.right")
                     .font(.callout.weight(.medium)).foregroundStyle(.red)
             }
@@ -84,6 +96,12 @@ struct CompanionProjectsSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Close", action: onClose)
+                if model.deck?.available == true {
+                    Button("Push to surfaces…", role: .destructive) { confirmingPush = true }
+                        .disabled(selected == nil || live || model.busy)
+                        .help(live ? "Refused while Show Is Live" : "Put this project on ShowConsole's Stream Decks and iPads, without Companion")
+                        .accessibilityIdentifier("cr-push-surfaces")
+                }
                 Button("Load as is…", role: .destructive) { confirmingLoad = true }
                     .disabled(selected == nil || live || model.busy)
                     .help(live ? "Refused while Show Is Live" : "Send this project straight to Companion, with no review")
@@ -114,6 +132,21 @@ struct CompanionProjectsSheet: View {
         } message: {
             Text("CompanionRouting opens this project and does Send everything to Companion at \(endpoints.companion), with no review. That rebuilds every Companion button. CompanionRouting saves Companion's current setup first; Put back what was there undoes it. Routers, ATEMs and HyperDecks aren't touched.")
         }
+        .confirmationDialog("Push \(selected?.name ?? "") to the surfaces?", isPresented: $confirmingPush, titleVisibility: .visible) {
+            Button("Push to surfaces now", role: .destructive) {
+                if let selected { model.pushToSurfaces(selected) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(pushMessage(model.deck?.buildName))
+        }
+    }
+
+    private func pushMessage(_ replaced: String?) -> String {
+        let what = replaced.map { "This replaces \($0) on ShowConsole's Stream Decks and iPads." }
+            ?? "Nothing is on ShowConsole's Stream Decks and iPads yet."
+        let undo = replaced.map { " To undo, push \($0) again." } ?? ""
+        return what + " The surfaces drop out briefly while the project changes. Companion, routers, ATEMs and HyperDecks aren't touched." + undo
     }
 
     private func row(_ project: CRProject, selected: Bool, linked: Bool) -> some View {
