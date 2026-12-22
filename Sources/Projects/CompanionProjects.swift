@@ -23,6 +23,9 @@ final class CompanionProjects {
         case unavailable(String, String)
     }
     private(set) var preview: PreviewState = .none
+    /// What is on ShowConsole's own Stream Decks and iPads. nil: no ShowConsole surfaces
+    /// (an older build, or not answering), so Push to surfaces stays hidden.
+    private(set) var deck: CRDeckStatus?
     /// Bumped when the link changes, so the sheet re-reads it.
     private(set) var linkToken = 0
 
@@ -77,6 +80,48 @@ final class CompanionProjects {
                 listError = "\(error)"
             }
             listing = false
+        }
+        refreshDeck()
+    }
+
+    func refreshDeck() {
+        let client = CRClient(endpoints: endpoints)
+        Task { deck = try? await client.deckStatus() }
+    }
+
+    /// Puts the project on ShowConsole's Stream Decks and iPads, replacing what is there.
+    /// Companion isn't touched. Refused while Show Is Live: ShowConsole doesn't refuse it,
+    /// and the surfaces drop out briefly while the project changes.
+    func pushToSurfaces(_ project: CRProject) {
+        guard !busy else { return }
+        guard !isLive else {
+            phase = .failed("Show Is Live is on, so nothing was pushed to the surfaces. Turn it off first.")
+            return
+        }
+        let client = CRClient(endpoints: endpoints)
+        let replaced = deck?.buildName
+        phase = .loading("Pushing \(project.name) to the Stream Decks and iPads…")
+        NexusLog.shared.info("ShowConsole: push to surfaces \(project.path), replacing \(replaced ?? "nothing")")
+        let path = project.path
+        let name = project.name
+        Task {
+            do {
+                let result = try await client.pushToSurfaces(
+                    path: path,
+                    isLive: { await MainActor.run { [weak self] in self?.isLive ?? true } })
+                if result.pushed {
+                    var text = "\(result.name) is on ShowConsole's Stream Decks and iPads"
+                    if let replaced, replaced != result.name { text += " in place of \(replaced). To undo, push \(replaced) again" }
+                    phase = .done(text + ".")
+                } else {
+                    phase = .done("\(result.name) was already on the surfaces, so nothing changed.")
+                }
+                NexusLog.shared.info("ShowConsole: pushed \(path) (changed: \(result.pushed))")
+            } catch {
+                phase = .failed("\(name) wasn't pushed. \(error)")
+                NexusLog.shared.warn("ShowConsole: push failed for \(path): \(error)")
+            }
+            refreshDeck()
         }
     }
 
